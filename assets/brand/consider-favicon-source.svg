@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">Consider favicon</title>
+  <rect x="0" y="0" width="256" height="256" rx="56" fill="#141415"/>
+  <g id="symbol" transform="translate(32 32) scale(0.75)">
+    <path fill="#EDEDED" d="M 197.5 54.5 A 104 104 0 1 0 197.5 201.5 L 157.9 161.9 A 48 48 0 1 1 157.9 94.1 Z"/>
+    <rect fill="#3B82F6" x="176" y="99" width="58" height="58" rx="14"/>
+  </g>
+</svg>

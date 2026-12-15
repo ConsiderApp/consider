@@ -18,6 +18,7 @@ import { useI18n } from '../../i18n/index.js';
 import { apiRequest } from '../../lib/apiClient.js';
 import { useShortcuts } from '../../lib/useShortcuts.js';
 import { useUIStore } from '../../lib/useUIStore.js';
+import ConsiderMark from '../ui/ConsiderMark.js';
 import CommandPalette from './CommandPalette.js';
 
 interface AppShellProps {
@@ -106,7 +107,8 @@ const AppShell = ({
                 >
                     <div className="flex h-12 items-center justify-between border-b border-[var(--border-hairline)] px-4">
                         <div className="flex min-w-0 items-center gap-2">
-                            <span className="font-mono-tabular inline-flex h-6 items-center rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-1.5 text-[11px] font-medium text-[var(--text-primary)]">
+                            <ConsiderMark size={18} className="text-[var(--text-primary)]" />
+                            <span className="font-mono-tabular inline-flex h-5 items-center rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
                                 {activeWorkspace?.issuePrefix ?? 'CON'}
                             </span>
                             {workspaces.length > 1 ? (

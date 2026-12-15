@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="assets/brand/consider-app-icon.svg" alt="Consider icon" width="56" height="56" />
+</p>
+
 # Consider
 
 An open-source, self-hosted workspace that combines a block-based document editor with a keyboard-first issue tracker.

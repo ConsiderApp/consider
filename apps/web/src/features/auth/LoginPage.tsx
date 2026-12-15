@@ -1,6 +1,7 @@
 import type { SessionUserDto, WorkspaceSummaryDto } from '@consider/shared';
 import { Globe, Moon, Sun } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import ConsiderMark from '../../components/ui/ConsiderMark.js';
 import { useI18n } from '../../i18n/index.js';
 import { ApiClientError, apiRequest } from '../../lib/apiClient.js';
 import { useUIStore } from '../../lib/useUIStore.js';
@@ -44,9 +45,12 @@ const LoginPage = ({ instanceName, onAuthenticated }: LoginPageProps) => {
     return (
         <div className="flex min-h-full flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-12">
             <div className="mb-6 flex w-full max-w-[380px] items-center justify-between">
-                <span className="text-[16px] font-medium text-[var(--text-primary)]">
-                    {instanceName}
-                </span>
+                <div className="flex items-center gap-2">
+                    <ConsiderMark size={20} className="text-[var(--text-primary)]" />
+                    <span className="text-[16px] font-medium text-[var(--text-primary)]">
+                        {instanceName}
+                    </span>
+                </div>
                 <div className="flex items-center gap-1">
                     <button
                         type="button"
