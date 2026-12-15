@@ -1,0 +1,8 @@
+* text=auto
+
+# Docker 및 리눅스 호환을 위해 셸 스크립트·도커 파일은 LF 강제
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.Dockerfile text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

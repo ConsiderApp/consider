@@ -1,0 +1,5 @@
+# Consider 프로젝트 Codex CLI 설정
+# 개인별 모델·승인·샌드박스 설정은 사용자 전역 ~/.codex/config.toml을 우선한다.
+
+project_doc_fallback_filenames = ["AGENTS.md", "CLAUDE.md"]
+project_doc_max_bytes = 65536
