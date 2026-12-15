@@ -95,7 +95,8 @@
   "docs": {
     "newDoc": "New document",
     "newCategory": "New category",
-    "newSubDoc": "Add page to category",
+    "addPageToCategory": "Add page to category",
+    "newSubDoc": "Add subpage",
     "untitled": "Untitled",
     "categoryUntitled": "Untitled category",
     "outline": "On this page",
@@ -132,8 +133,8 @@
   "editor": {
     "placeholder": "Type '/' for commands, or start writing",
     "slashEmpty": "No matching blocks",
-    "moveBlockUp": "Move block up (Alt+Up)",
-    "moveBlockDown": "Move block down (Alt+Down)",
+    "moveBlockUp": "Move block up",
+    "moveBlockDown": "Move block down",
     "deleteBlock": "Delete block",
     "blockMenu": "Block actions",
     "insertBlock": "Insert block",
@@ -154,8 +155,10 @@
       "toggle": "Toggle",
       "divider": "Divider",
       "image": "Image upload",
+      "subPage": "Create & link page",
       "issueEmbed": "Create & embed issue"
     },
+    "createPagePrompt": "New page title",
     "createIssuePrompt": "New issue title",
     "convertSelectionToIssue": "Create issue from selection",
     "mentionEmpty": "No matches"

@@ -1,5 +1,6 @@
 import type {
     AttachmentDto,
+    DocumentDetailDto,
     IssueSummaryDto,
     ProseMirrorDoc,
     SearchHitDto
@@ -24,6 +25,7 @@ import {
     CheckSquare,
     ChevronRight,
     Code,
+    FilePlus2,
     FileText,
     GripVertical,
     Heading1,
@@ -98,6 +100,7 @@ interface BlockEditorProps {
     initialContent: ProseMirrorDoc;
     onChange: (nextContent: ProseMirrorDoc) => void;
     onUploadStatus?: (status: 'idle' | 'uploading' | 'error') => void;
+    onSubPageCreated?: (created: DocumentDetailDto) => void;
     editorRef?: React.MutableRefObject<Editor | null>;
     enableIssueIntegration?: boolean;
 }
@@ -108,6 +111,7 @@ const BlockEditor = ({
     initialContent,
     onChange,
     onUploadStatus,
+    onSubPageCreated,
     editorRef,
     enableIssueIntegration = true
 }: BlockEditorProps) => {
@@ -148,6 +152,9 @@ const BlockEditor = ({
     const [inlineIssueOpen, setInlineIssueOpen] = useState(false);
     const [inlineIssueTitle, setInlineIssueTitle] = useState('');
     const [creatingIssue, setCreatingIssue] = useState(false);
+    const [inlinePageOpen, setInlinePageOpen] = useState(false);
+    const [inlinePageTitle, setInlinePageTitle] = useState('');
+    const [creatingPage, setCreatingPage] = useState(false);
     const [selectionBar, setSelectionBar] = useState<{ open: boolean; top: number; left: number }>({
         open: false,
         top: 0,
@@ -514,6 +521,7 @@ const BlockEditor = ({
         [editor, getTopLevelRange]
     );
 
+    // 블록 본문뿐 아니라 좌측 거터 영역에 마우스를 올려도 가장 가까운 블록 핸들을 표시
     const handleWrapperMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
         if (blockMenuOpen || dragBlockIdxRef.current !== null) return;
         const wrapper = containerRef.current;
@@ -523,11 +531,15 @@ const BlockEditor = ({
 
         const wRect = wrapper.getBoundingClientRect();
         const children = Array.from(pmRoot.children);
+        let bestIdx = -1;
+        let bestTop = 0;
+        let bestDist = Infinity;
+
         for (let i = 0; i < children.length; i++) {
             const el = children[i];
             if (!(el instanceof HTMLElement)) continue;
             const r = el.getBoundingClientRect();
-            if (e.clientY >= r.top - 6 && e.clientY <= r.bottom + 6) {
+            if (e.clientY >= r.top && e.clientY <= r.bottom) {
                 setGutter({
                     visible: true,
                     top: Math.max(0, r.top - wRect.top + 2),
@@ -535,6 +547,20 @@ const BlockEditor = ({
                 });
                 return;
             }
+            const dist = e.clientY < r.top ? r.top - e.clientY : e.clientY - r.bottom;
+            if (dist < bestDist) {
+                bestDist = dist;
+                bestIdx = i;
+                bestTop = Math.max(0, r.top - wRect.top + 2);
+            }
+        }
+
+        if (bestIdx >= 0 && bestDist <= 28) {
+            setGutter({
+                visible: true,
+                top: bestTop,
+                blockIndex: bestIdx
+            });
         }
     };
 
@@ -588,6 +614,21 @@ const BlockEditor = ({
 
     const blockCommands = useMemo(
         () => [
+            ...(onSubPageCreated
+                ? [
+                      {
+                          id: 'sub-page',
+                          label: t('editor.blocks.subPage'),
+                          keywords: 'page subpage doc document link 페이지 하위 문서 생성 연결',
+                          icon: FilePlus2,
+                          run: () => {
+                              setInlineIssueOpen(false);
+                              setInlinePageTitle('');
+                              setInlinePageOpen(true);
+                          }
+                      }
+                  ]
+                : []),
             ...(enableIssueIntegration
                 ? [
                       {
@@ -596,6 +637,7 @@ const BlockEditor = ({
                           keywords: 'issue task ticket 이슈 생성 임베드',
                           icon: SquarePlus,
                           run: () => {
+                              setInlinePageOpen(false);
                               setInlineIssueTitle('');
                               setInlineIssueOpen(true);
                           }
@@ -718,7 +760,7 @@ const BlockEditor = ({
                 }
             }
         ],
-        [enableIssueIntegration, t]
+        [enableIssueIntegration, onSubPageCreated, t]
     );
 
     const filteredCommands = useMemo(() => {
@@ -838,6 +880,35 @@ const BlockEditor = ({
         slashIdx
     ]);
 
+    const handleCreateSubPage = async (e: FormEvent) => {
+        e.preventDefault();
+        if (!editor || !onSubPageCreated) {
+            return;
+        }
+        const trimmed = inlinePageTitle.trim();
+        setCreatingPage(true);
+        try {
+            const created = await apiRequest<DocumentDetailDto>(`/api/v1/w/${workspaceId}/docs`, {
+                method: 'POST',
+                body: JSON.stringify({ parentId: docId, title: trimmed })
+            });
+            editor
+                .chain()
+                .focus()
+                .insertEntityMention({
+                    entityType: 'doc',
+                    entityId: created.id,
+                    label: created.title.trim() || t('docs.untitled')
+                })
+                .run();
+            onSubPageCreated(created);
+            setInlinePageOpen(false);
+            setInlinePageTitle('');
+        } finally {
+            setCreatingPage(false);
+        }
+    };
+
     const handleCreateInlineIssue = async (e: FormEvent) => {
         e.preventDefault();
         const trimmed = inlineIssueTitle.trim();
@@ -936,24 +1007,24 @@ const BlockEditor = ({
                     setDropIndicator(null);
                 }
             }}
-            className="consider-editor relative"
+            className="consider-editor relative -ml-6 pl-[72px]"
         >
             {/* 블록 드래그 중 삽입 위치 표시선 */}
             {dropIndicator ? (
                 <div
                     style={{ top: dropIndicator.top }}
-                    className="pointer-events-none absolute right-0 left-0 z-30 flex items-center"
+                    className="pointer-events-none absolute right-0 left-[72px] z-30 flex items-center"
                 >
                     <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
                     <div className="h-0.5 flex-1 bg-[var(--accent)]" />
                 </div>
             ) : null}
 
-            {/* 좌측 거터 (+ 블록 삽입 · ⋮⋮ 드래그/메뉴 핸들) */}
+            {/* 좌측 거터 (+ 블록 삽입 · ⋮⋮ 드래그/메뉴 핸들) — 좌측 여백까지 containerRef 내부로 포함해 호버·드래그 반응 */}
             {gutter.visible ? (
                 <div
                     style={{ top: gutter.top }}
-                    className="absolute -left-11 z-20 flex items-center gap-0.5 select-none"
+                    className="absolute left-7 z-20 flex items-center gap-0.5 select-none"
                 >
                     <button
                         type="button"
@@ -1065,6 +1136,42 @@ const BlockEditor = ({
                         <span>{t('editor.convertSelectionToIssue')}</span>
                     </button>
                 </div>
+            ) : null}
+
+            {inlinePageOpen ? (
+                <form
+                    onSubmit={handleCreateSubPage}
+                    className="mb-3 flex items-center gap-2 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5"
+                >
+                    <FilePlus2 size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent)]" />
+                    <input
+                        autoFocus
+                        type="text"
+                        value={inlinePageTitle}
+                        onChange={(e) => setInlinePageTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                                setInlinePageOpen(false);
+                            }
+                        }}
+                        placeholder={t('editor.createPagePrompt')}
+                        className="h-8 flex-1 bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                    />
+                    <button
+                        type="submit"
+                        disabled={creatingPage}
+                        className="h-7 cursor-pointer rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-fg)]"
+                    >
+                        {t('common.create')}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setInlinePageOpen(false)}
+                        className="h-7 cursor-pointer rounded-[6px] px-2 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                        {t('common.cancel')}
+                    </button>
+                </form>
             ) : null}
 
             {inlineIssueOpen ? (

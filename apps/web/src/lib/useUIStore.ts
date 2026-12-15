@@ -12,9 +12,9 @@ interface StoredWidths {
 }
 
 const DEFAULT_WIDTHS: StoredWidths = {
-    sidebarWidth: 196,
-    docsPanelWidth: 244,
-    inspectorWidth: 280
+    sidebarWidth: 188,
+    docsPanelWidth: 240,
+    inspectorWidth: 272
 };
 
 function clamp(val: number, min: number, max: number): number {
@@ -35,9 +35,9 @@ function loadStoredWidths(): StoredWidths {
         if (!raw) return DEFAULT_WIDTHS;
         const parsed = JSON.parse(raw) as Partial<StoredWidths>;
         return {
-            sidebarWidth: clamp(parsed.sidebarWidth ?? DEFAULT_WIDTHS.sidebarWidth, 160, 280),
-            docsPanelWidth: clamp(parsed.docsPanelWidth ?? DEFAULT_WIDTHS.docsPanelWidth, 180, 380),
-            inspectorWidth: clamp(parsed.inspectorWidth ?? DEFAULT_WIDTHS.inspectorWidth, 220, 380)
+            sidebarWidth: clamp(parsed.sidebarWidth ?? DEFAULT_WIDTHS.sidebarWidth, 156, 260),
+            docsPanelWidth: clamp(parsed.docsPanelWidth ?? DEFAULT_WIDTHS.docsPanelWidth, 172, 340),
+            inspectorWidth: clamp(parsed.inspectorWidth ?? DEFAULT_WIDTHS.inspectorWidth, 210, 340)
         };
     } catch {
         return DEFAULT_WIDTHS;
@@ -92,7 +92,7 @@ export const useUIStore = create<UIState>((set) => ({
     toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
     setSidebarWidth: (width) =>
         set((state) => {
-            const sidebarWidth = clamp(width, 160, 280);
+            const sidebarWidth = clamp(width, 156, 260);
             persistWidths({
                 sidebarWidth,
                 docsPanelWidth: state.docsPanelWidth,
@@ -102,7 +102,7 @@ export const useUIStore = create<UIState>((set) => ({
         }),
     setDocsPanelWidth: (width) =>
         set((state) => {
-            const docsPanelWidth = clamp(width, 180, 380);
+            const docsPanelWidth = clamp(width, 172, 340);
             persistWidths({
                 sidebarWidth: state.sidebarWidth,
                 docsPanelWidth,
@@ -112,7 +112,7 @@ export const useUIStore = create<UIState>((set) => ({
         }),
     setInspectorWidth: (width) =>
         set((state) => {
-            const inspectorWidth = clamp(width, 220, 380);
+            const inspectorWidth = clamp(width, 210, 340);
             persistWidths({
                 sidebarWidth: state.sidebarWidth,
                 docsPanelWidth: state.docsPanelWidth,

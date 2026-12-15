@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/index.js';
+import { computeTreeIndent } from './treeIndent.js';
 
 interface MenuState {
     doc: DocumentTreeItemDto;
@@ -23,6 +24,7 @@ interface MenuState {
 
 interface DocumentTreeProps {
     items: DocumentTreeItemDto[];
+    panelWidth: number;
     activeDocId: string | null;
     autoRenameId: string | null;
     onAutoRenameHandled: () => void;
@@ -36,6 +38,7 @@ interface DocumentTreeProps {
 
 const DocumentTree = ({
     items,
+    panelWidth,
     activeDocId,
     autoRenameId,
     onAutoRenameHandled,
@@ -155,6 +158,24 @@ const DocumentTree = ({
         setMenu(null);
     };
 
+    // 현재 펼쳐진 트리의 최대 깊이에 맞춰 들여쓰기를 동적으로 축소해 +/⋯ 버튼 이탈 방지
+    const { indentStep, maxIndent } = useMemo(() => {
+        const cats = childrenByParent.get(null) ?? [];
+        let deepest = 1;
+        const walk = (parentId: string, depth: number) => {
+            if (collapsed.has(parentId)) return;
+            const kids = childrenByParent.get(parentId) ?? [];
+            for (const kid of kids) {
+                if (depth > deepest) deepest = depth;
+                walk(kid.id, depth + 1);
+            }
+        };
+        for (const cat of cats) {
+            walk(cat.id, 1);
+        }
+        return computeTreeIndent(panelWidth, deepest);
+    }, [childrenByParent, collapsed, panelWidth]);
+
     // depth >= 1 실제 문서 페이지 행 렌더링
     const renderDocRows = (parentId: string, depth: number) => {
         const siblings = childrenByParent.get(parentId) ?? [];
@@ -164,9 +185,10 @@ const DocumentTree = ({
             const isActive = doc.id === activeDocId;
             const isMenuOpen = menu?.doc.id === doc.id;
             const isRenaming = renamingId === doc.id;
+            const indentPx = 6 + Math.min((depth - 1) * indentStep, maxIndent);
 
             return (
-                <div key={doc.id}>
+                <div key={doc.id} className="min-w-0">
                     <div
                         draggable={!isRenaming}
                         onDragStart={(e) => {
@@ -188,8 +210,8 @@ const DocumentTree = ({
                             const lastChild = kids[kids.length - 1];
                             onMove(sourceId, doc.id, (lastChild?.position ?? 0) + 1000);
                         }}
-                        style={{ paddingLeft: `${8 + (depth - 1) * 14}px` }}
-                        className={`group flex h-8 items-center gap-1.5 rounded-[8px] border pr-1 text-[13px] ${
+                        style={{ paddingLeft: `${indentPx}px` }}
+                        className={`group flex h-8 min-w-0 items-center gap-1.5 overflow-hidden rounded-[8px] border pr-1 text-[13px] ${
                             isActive
                                 ? 'border-[var(--border-hairline)] bg-[var(--bg-raised)] font-medium text-[var(--text-primary)]'
                                 : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-raised)]/60 hover:text-[var(--text-primary)]'
@@ -245,10 +267,10 @@ const DocumentTree = ({
 
                         {!isRenaming ? (
                             <div
-                                className={`flex shrink-0 items-center gap-0.5 ${
+                                className={`shrink-0 items-center gap-0.5 ${
                                     isMenuOpen
-                                        ? 'opacity-100'
-                                        : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'
+                                        ? 'flex'
+                                        : 'hidden group-focus-within:flex group-hover:flex'
                                 }`}
                             >
                                 <button
@@ -283,7 +305,7 @@ const DocumentTree = ({
     const categories = childrenByParent.get(null) ?? [];
 
     return (
-        <div className="flex flex-col gap-5">
+        <div className="flex min-w-0 flex-col gap-5">
             {categories.length === 0 ? (
                 <div className="px-2 py-4 text-[12px] text-[var(--text-muted)]">
                     {t('docs.emptyTree')}
@@ -314,10 +336,10 @@ const DocumentTree = ({
                                 const lastChild = children[children.length - 1];
                                 onMove(sourceId, cat.id, (lastChild?.position ?? 0) + 1000);
                             }}
-                            className="flex flex-col"
+                            className="flex min-w-0 flex-col"
                         >
                             {/* 카테고리 헤더 (클릭 시 접기/펼치기, 문서로 열리지 않음) */}
-                            <div className="group flex h-7 items-center justify-between gap-1 border-b border-[var(--border-hairline)] pb-1.5">
+                            <div className="group flex h-7 min-w-0 items-center justify-between gap-1 border-b border-[var(--border-hairline)] pb-1.5">
                                 {isRenaming ? (
                                     <input
                                         ref={renameInputRef}
@@ -373,8 +395,8 @@ const DocumentTree = ({
                                                 });
                                                 onCreateChild(cat.id);
                                             }}
-                                            title={t('docs.newSubDoc')}
-                                            aria-label={t('docs.newSubDoc')}
+                                            title={t('docs.addPageToCategory')}
+                                            aria-label={t('docs.addPageToCategory')}
                                             className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
                                         >
                                             <Plus size={14} strokeWidth={1.5} />

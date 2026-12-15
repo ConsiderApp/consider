@@ -1,5 +1,6 @@
 import { Node, mergeAttributes } from '@tiptap/core';
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
+import { FileText } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 export interface EntityMentionAttrs {
@@ -36,10 +37,14 @@ const EntityMentionView = ({ node }: NodeViewProps) => {
             <button
                 type="button"
                 onClick={handleClick}
-                className="font-mono-tabular mx-0.5 inline-flex cursor-pointer items-center rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-1.5 py-0.5 align-baseline text-[12px] text-[var(--accent)] hover:border-[var(--border-strong)]"
+                className="mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-1.5 py-0.5 align-baseline text-[12px] text-[var(--accent)] hover:border-[var(--border-strong)]"
             >
-                {prefix}
-                {label}
+                {entityType === 'doc' ? (
+                    <FileText size={12} strokeWidth={1.5} className="shrink-0" />
+                ) : (
+                    <span className="font-mono-tabular">{prefix}</span>
+                )}
+                <span className={entityType === 'issue' ? 'font-mono-tabular' : ''}>{label}</span>
             </button>
         </NodeViewWrapper>
     );

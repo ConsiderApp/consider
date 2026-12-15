@@ -37,7 +37,6 @@ const CommandPalette = ({ open, workspaceId, onClose }: CommandPaletteProps) => 
                 id: 'docs',
                 label: t('palette.goToDocuments'),
                 meta: '',
-                shortcut: 'G D',
                 icon: FileText,
                 run: () => navigate('/documents')
             },
@@ -45,7 +44,6 @@ const CommandPalette = ({ open, workspaceId, onClose }: CommandPaletteProps) => 
                 id: 'issues',
                 label: t('palette.goToIssues'),
                 meta: '',
-                shortcut: 'G I',
                 icon: CheckSquare,
                 run: () => navigate('/issues')
             },
@@ -53,7 +51,6 @@ const CommandPalette = ({ open, workspaceId, onClose }: CommandPaletteProps) => 
                 id: 'inbox',
                 label: t('palette.goToInbox'),
                 meta: '',
-                shortcut: 'G N',
                 icon: Inbox,
                 run: () => navigate('/inbox')
             },
@@ -61,7 +58,6 @@ const CommandPalette = ({ open, workspaceId, onClose }: CommandPaletteProps) => 
                 id: 'settings',
                 label: t('palette.goToSettings'),
                 meta: '',
-                shortcut: 'G S',
                 icon: Settings,
                 run: () => navigate('/settings')
             },
@@ -69,7 +65,6 @@ const CommandPalette = ({ open, workspaceId, onClose }: CommandPaletteProps) => 
                 id: 'theme',
                 label: t('palette.toggleTheme'),
                 meta: '',
-                shortcut: '',
                 icon: theme === 'dark' ? Sun : Moon,
                 run: () => toggleTheme()
             },
@@ -77,7 +72,6 @@ const CommandPalette = ({ open, workspaceId, onClose }: CommandPaletteProps) => 
                 id: 'lang',
                 label: t('palette.switchLanguage'),
                 meta: '',
-                shortcut: locale.toUpperCase(),
                 icon: Globe,
                 run: () => setLocale(locale === 'en' ? 'ko' : 'en')
             }
@@ -104,7 +98,6 @@ const CommandPalette = ({ open, workspaceId, onClose }: CommandPaletteProps) => 
             id: `${hit.entityType}:${hit.id}`,
             label: hit.title,
             meta: hit.key ?? '',
-            shortcut: '',
             icon: hit.entityType === 'issue' ? CheckSquare : FileText,
             run: () =>
                 navigate(
@@ -188,7 +181,6 @@ const CommandPalette = ({ open, workspaceId, onClose }: CommandPaletteProps) => 
                         placeholder={t('palette.placeholder')}
                         className="w-full bg-transparent text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                     />
-                    <span className="keycap">ESC</span>
                 </div>
 
                 <div className="max-h-[340px] overflow-y-auto p-2">
@@ -225,9 +217,6 @@ const CommandPalette = ({ open, workspaceId, onClose }: CommandPaletteProps) => 
                                         ) : null}
                                         <span className="truncate">{cmd.label}</span>
                                     </span>
-                                    {cmd.shortcut ? (
-                                        <span className="keycap shrink-0">{cmd.shortcut}</span>
-                                    ) : null}
                                 </button>
                             );
                         })

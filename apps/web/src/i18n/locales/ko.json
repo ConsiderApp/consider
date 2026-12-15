@@ -95,7 +95,8 @@
   "docs": {
     "newDoc": "새 문서",
     "newCategory": "새 카테고리",
-    "newSubDoc": "카테고리에 문서 추가",
+    "addPageToCategory": "카테고리에 페이지 추가",
+    "newSubDoc": "하위 페이지 추가",
     "untitled": "제목 없음",
     "categoryUntitled": "이름 없는 카테고리",
     "outline": "목차",
@@ -132,8 +133,8 @@
   "editor": {
     "placeholder": "'/'를 입력해 블록을 추가하거나 바로 작성하세요",
     "slashEmpty": "일치하는 블록이 없습니다",
-    "moveBlockUp": "블록 위로 이동 (Alt+↑)",
-    "moveBlockDown": "블록 아래로 이동 (Alt+↓)",
+    "moveBlockUp": "블록 위로 이동",
+    "moveBlockDown": "블록 아래로 이동",
     "deleteBlock": "블록 삭제",
     "blockMenu": "블록 메뉴",
     "insertBlock": "블록 삽입",
@@ -154,8 +155,10 @@
       "toggle": "토글",
       "divider": "구분선",
       "image": "이미지 업로드",
+      "subPage": "하위 페이지 생성 및 연결",
       "issueEmbed": "이슈 생성 및 임베드"
     },
+    "createPagePrompt": "새 페이지 제목 입력",
     "createIssuePrompt": "새 이슈 제목 입력",
     "convertSelectionToIssue": "선택 영역으로 이슈 생성",
     "mentionEmpty": "일치하는 항목이 없습니다"

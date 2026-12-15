@@ -479,9 +479,10 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                     </div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto px-3 py-4">
+                <div className="flex-1 overflow-x-hidden overflow-y-auto px-3 py-4">
                     <DocumentTree
                         items={treeItems}
+                        panelWidth={docsPanelWidth}
                         activeDocId={showTrash ? null : activeDocId}
                         autoRenameId={autoRenameId}
                         onAutoRenameHandled={() => setAutoRenameId(null)}
@@ -722,25 +723,30 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                         {/* 본문 영역 + 우측 플로팅 목차 카드 */}
                         <div ref={editorScrollRef} className="min-h-0 flex-1 overflow-y-auto">
                             <div className="mx-auto flex w-full max-w-[1060px] items-start justify-center gap-10 px-8 pt-8 pb-24">
-                                <div className="min-w-0 max-w-[720px] flex-1 pl-11">
-                                    <div className="mb-6 border-b border-[var(--border-hairline)] pb-4">
-                                        <input
-                                            type="text"
-                                            value={title}
-                                            placeholder={t('docs.titlePlaceholder')}
-                                            onChange={(e) => {
-                                                const nextTitle = e.target.value;
-                                                setTitle(nextTitle);
-                                                scheduleSave(nextTitle, content);
-                                            }}
-                                            onKeyDown={(e) => {
-                                                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                                                    e.preventDefault();
-                                                    editorRef.current?.commands.focus('start');
-                                                }
-                                            }}
-                                            className="w-full bg-transparent text-[32px] font-medium leading-[1.2] tracking-[-0.02em] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                                        />
+                                <div className="min-w-0 max-w-[720px] flex-1">
+                                    <div className="mb-6 pl-12">
+                                        <div className="border-b border-[var(--border-hairline)] pb-4">
+                                            <input
+                                                type="text"
+                                                value={title}
+                                                placeholder={t('docs.titlePlaceholder')}
+                                                onChange={(e) => {
+                                                    const nextTitle = e.target.value;
+                                                    setTitle(nextTitle);
+                                                    scheduleSave(nextTitle, content);
+                                                }}
+                                                onKeyDown={(e) => {
+                                                    if (
+                                                        e.key === 'Enter' &&
+                                                        !e.nativeEvent.isComposing
+                                                    ) {
+                                                        e.preventDefault();
+                                                        editorRef.current?.commands.focus('start');
+                                                    }
+                                                }}
+                                                className="w-full bg-transparent text-[32px] font-medium leading-[1.2] tracking-[-0.02em] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                                            />
+                                        </div>
                                     </div>
 
                                     <BlockEditor
@@ -750,6 +756,11 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                                         initialContent={docQuery.data.contentJson}
                                         editorRef={editorRef}
                                         onUploadStatus={setUploadStatus}
+                                        onSubPageCreated={() => {
+                                            queryClient.invalidateQueries({
+                                                queryKey: ['docs-tree', wsId]
+                                            });
+                                        }}
                                         onChange={(nextDoc) => {
                                             setContent(nextDoc);
                                             scheduleSave(title, nextDoc);

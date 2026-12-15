@@ -18,6 +18,8 @@
     --negative: #e5484d;
     --btn-primary-bg: #ededed;
     --btn-primary-fg: #141415;
+    --scrollbar-thumb: rgba(237, 237, 237, 0.14);
+    --scrollbar-thumb-hover: rgba(237, 237, 237, 0.28);
     --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -38,11 +40,37 @@
     --negative: #dc2626;
     --btn-primary-bg: #171717;
     --btn-primary-fg: #ffffff;
+    --scrollbar-thumb: rgba(23, 23, 23, 0.16);
+    --scrollbar-thumb-hover: rgba(23, 23, 23, 0.32);
     --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 * {
     box-sizing: border-box;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+*::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background-color: var(--scrollbar-thumb);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover);
+}
+
+*::-webkit-scrollbar-corner {
+    background: transparent;
 }
 
 html,
@@ -61,22 +89,6 @@ body,
 .font-mono-tabular {
     font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-variant-numeric: tabular-nums;
-}
-
-.keycap {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 20px;
-    height: 20px;
-    padding: 0 5px;
-    border-radius: 4px;
-    border: 1px solid var(--border-hairline);
-    background-color: var(--bg-raised);
-    color: var(--text-muted);
-    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-    font-size: 11px;
-    line-height: 1;
 }
 
 button,

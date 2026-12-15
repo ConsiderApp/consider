@@ -77,9 +77,9 @@ const AppShell = ({
 
     // 와이어프레임 순서: 문서 -> 이슈 -> 수신함 (설정은 하단 고정)
     const primaryNav = [
-        { to: '/documents', label: t('nav.documents'), icon: FileText, shortcut: 'G D', badge: 0 },
-        { to: '/issues', label: t('nav.issues'), icon: CheckSquare, shortcut: 'G I', badge: 0 },
-        { to: '/inbox', label: t('nav.inbox'), icon: Inbox, shortcut: 'G N', badge: unreadCount }
+        { to: '/documents', label: t('nav.documents'), icon: FileText, badge: 0 },
+        { to: '/issues', label: t('nav.issues'), icon: CheckSquare, badge: 0 },
+        { to: '/inbox', label: t('nav.inbox'), icon: Inbox, badge: unreadCount }
     ];
 
     // 문서 페이지는 자체 2-패널(카테고리 패널 + 에디터 패널)을 렌더링하므로 셸 래퍼 생략
@@ -130,13 +130,10 @@ const AppShell = ({
                     <button
                         type="button"
                         onClick={() => setPaletteOpen(true)}
-                        className="mt-2.5 flex h-8 w-full cursor-pointer items-center justify-between rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-secondary)]"
+                        className="mt-2.5 flex h-8 w-full cursor-pointer items-center gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-secondary)]"
                     >
-                        <span className="flex items-center gap-2 truncate">
-                            <Search size={14} strokeWidth={1.5} className="shrink-0" />
-                            <span className="truncate">{t('common.globalSearch')}</span>
-                        </span>
-                        <span className="keycap shrink-0">⌘K</span>
+                        <Search size={14} strokeWidth={1.5} className="shrink-0" />
+                        <span className="truncate">{t('common.globalSearch')}</span>
                     </button>
 
                     {/* 문서 / 이슈 / 수신함 */}
@@ -167,11 +164,7 @@ const AppShell = ({
                                         <span className="font-mono-tabular text-[11px] font-medium text-[var(--accent)]">
                                             {item.badge}
                                         </span>
-                                    ) : (
-                                        <span className="keycap opacity-0 group-hover:opacity-100">
-                                            {item.shortcut}
-                                        </span>
-                                    )}
+                                    ) : null}
                                 </NavLink>
                             );
                         })}
