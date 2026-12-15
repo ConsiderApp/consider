@@ -21,16 +21,16 @@
     "node": ">=26.0.0"
   },
   "scripts": {
-    "dev": "pnpm --parallel --filter @consider/server --filter @consider/web dev",
+    "dev": "pnpm --filter @consider/shared build && pnpm --parallel --filter @consider/server --filter @consider/web dev",
     "build": "pnpm --filter @consider/shared build && pnpm --filter @consider/web build && pnpm --filter @consider/server build",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm --filter @consider/shared build && pnpm -r typecheck",
     "lint": "eslint .",
-    "test": "pnpm -r test",
+    "test": "pnpm --filter @consider/shared build && pnpm -r test",
     "check:i18n": "node scripts/check-i18n.mjs",
     "verify": "pnpm run check:i18n && pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run build",
     "db:up": "docker compose -f docker/docker-compose.dev.yml up -d",
     "db:down": "docker compose -f docker/docker-compose.dev.yml down",
-    "db:seed": "pnpm --filter @consider/server db:seed"
+    "db:seed": "pnpm --filter @consider/shared build && pnpm --filter @consider/server db:seed"
   },
   "devDependencies": {
     "@eslint/js": "^9.23.0",
