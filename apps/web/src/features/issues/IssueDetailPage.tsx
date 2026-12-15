@@ -17,8 +17,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import BacklinksPanel from '../../components/editor/BacklinksPanel.js';
 import BlockEditor from '../../components/editor/BlockEditor.js';
 import { StatusIcon } from '../../components/issues/issueMeta.js';
+import PanelResizeHandle from '../../components/ui/PanelResizeHandle.js';
 import { useI18n } from '../../i18n/index.js';
 import { apiRequest } from '../../lib/apiClient.js';
+import { useUIStore } from '../../lib/useUIStore.js';
 
 interface IssueDetailPageProps {
     workspace: WorkspaceSummaryDto | null;
@@ -27,6 +29,7 @@ interface IssueDetailPageProps {
 const IssueDetailPage = ({ workspace }: IssueDetailPageProps) => {
     const { issueId = '' } = useParams();
     const { t, formatDate } = useI18n();
+    const { inspectorWidth, setInspectorWidth } = useUIStore();
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const wsId = workspace?.id ?? '';
@@ -346,7 +349,17 @@ const IssueDetailPage = ({ workspace }: IssueDetailPageProps) => {
                 </div>
             </div>
 
-            <aside className="flex w-[280px] shrink-0 flex-col justify-between border-l border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/50 p-4">
+            <PanelResizeHandle
+                width={inspectorWidth}
+                onResize={setInspectorWidth}
+                direction="right"
+                label="Resize issue properties panel"
+            />
+
+            <aside
+                style={{ width: inspectorWidth }}
+                className="flex shrink-0 flex-col justify-between border-l border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/50 p-4"
+            >
                 <div className="flex flex-col gap-4">
                     <div className="text-[12px] font-medium text-[var(--text-muted)]">
                         {t('issues.properties')}

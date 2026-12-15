@@ -19,6 +19,7 @@ import { apiRequest } from '../../lib/apiClient.js';
 import { useShortcuts } from '../../lib/useShortcuts.js';
 import { useUIStore } from '../../lib/useUIStore.js';
 import ConsiderMark from '../ui/ConsiderMark.js';
+import PanelResizeHandle from '../ui/PanelResizeHandle.js';
 import CommandPalette from './CommandPalette.js';
 
 interface AppShellProps {
@@ -41,6 +42,8 @@ const AppShell = ({
         theme,
         toggleTheme,
         sidebarOpen,
+        sidebarWidth,
+        setSidebarWidth,
         toggleSidebar,
         paletteOpen,
         setPaletteOpen,
@@ -83,9 +86,13 @@ const AppShell = ({
     const isDocumentsRoute = location.pathname.startsWith('/documents');
 
     return (
-        <div className="flex h-full w-full gap-2 overflow-hidden bg-[var(--bg-shell)] p-2 text-[var(--text-primary)]">
+        <div className="flex h-full w-full overflow-hidden bg-[var(--bg-shell)] p-2 text-[var(--text-primary)]">
             {sidebarOpen ? (
-                <aside className="flex h-full w-[196px] shrink-0 flex-col rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-sidebar)] p-2.5 select-none">
+                <>
+                    <aside
+                        style={{ width: sidebarWidth }}
+                        className="flex h-full shrink-0 flex-col rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-sidebar)] p-2.5 select-none"
+                    >
                     {/* 로고 & 워크스페이스 */}
                     <div className="flex h-9 items-center justify-between px-1.5">
                         <div className="flex min-w-0 items-center gap-2">
@@ -240,6 +247,13 @@ const AppShell = ({
                         </div>
                     </div>
                 </aside>
+                <PanelResizeHandle
+                    width={sidebarWidth}
+                    onResize={setSidebarWidth}
+                    direction="left"
+                    label="Resize navigation panel"
+                />
+                </>
             ) : (
                 <button
                     type="button"
@@ -265,7 +279,7 @@ const AppShell = ({
                 ) : null}
 
                 {isDocumentsRoute ? (
-                    <main className="flex min-h-0 flex-1 gap-2 overflow-hidden">{children}</main>
+                    <main className="flex min-h-0 flex-1 overflow-hidden">{children}</main>
                 ) : (
                     <main className="min-h-0 flex-1 overflow-y-auto rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
                         {children}

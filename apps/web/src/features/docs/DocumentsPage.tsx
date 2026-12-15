@@ -12,8 +12,10 @@ import { Copy, Download, FileText, Plus, RotateCcw, Trash2, Upload } from 'lucid
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import BlockEditor from '../../components/editor/BlockEditor.js';
+import PanelResizeHandle from '../../components/ui/PanelResizeHandle.js';
 import { useI18n } from '../../i18n/index.js';
 import { ApiClientError, apiRequest } from '../../lib/apiClient.js';
+import { useUIStore } from '../../lib/useUIStore.js';
 import DocumentOutline from './DocumentOutline.js';
 import DocumentTree from './DocumentTree.js';
 
@@ -24,6 +26,7 @@ interface DocumentsPageProps {
 const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
     const { docId } = useParams();
     const { t, formatDate } = useI18n();
+    const { docsPanelWidth, setDocsPanelWidth } = useUIStore();
     const navigate = useNavigate();
     const queryClient = useQueryClient();
 
@@ -271,8 +274,11 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
 
     return (
         <>
-            {/* 2열: 카테고리 그룹형 문서 패널 */}
-            <section className="flex h-full w-[244px] shrink-0 flex-col rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-sidebar)]">
+            {/* 2열: 카테고리 그룹형 문서 패널 (좌우 리사이즈 가능) */}
+            <section
+                style={{ width: docsPanelWidth }}
+                className="flex h-full shrink-0 flex-col rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-sidebar)]"
+            >
                 <div className="flex h-12 items-center justify-between border-b border-[var(--border-hairline)] px-4">
                     <span className="text-[14px] font-medium text-[var(--text-primary)]">
                         {t('pages.documentsTitle')}
@@ -336,6 +342,13 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                     </button>
                 </div>
             </section>
+
+            <PanelResizeHandle
+                width={docsPanelWidth}
+                onResize={setDocsPanelWidth}
+                direction="left"
+                label="Resize documents panel"
+            />
 
             {/* 3열: 메인 에디터 캔버스 + 우측 플로팅 목차/역링크 카드 */}
             <section

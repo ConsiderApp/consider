@@ -54,8 +54,13 @@ import {
     ToggleContentNode,
     ToggleSummaryNode
 } from './extensions/ToggleBlockNode.js';
+import {
+    getTrailingEmptyTrimRange,
+    trimTrailingEmptyBlocksJson
+} from './trailingEmptyBlocks.js';
 
 const lowlight = createLowlight(common);
+const BLOCK_DRAG_MIME = 'application/x-consider-block';
 
 interface SlashState {
     open: boolean;
@@ -82,6 +87,11 @@ interface GutterState {
     blockIndex: number;
 }
 
+interface DropIndicatorState {
+    insertIndex: number;
+    top: number;
+}
+
 interface BlockEditorProps {
     docId: string;
     workspaceId: string;
@@ -106,9 +116,12 @@ const BlockEditor = ({
     const isComposingRef = useRef(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const dragBlockIdxRef = useRef<number | null>(null);
+    const didDragRef = useRef(false);
+    const trimmingRef = useRef(false);
 
     const [gutter, setGutter] = useState<GutterState>({ visible: false, top: 0, blockIndex: 0 });
     const [blockMenuOpen, setBlockMenuOpen] = useState(false);
+    const [dropIndicator, setDropIndicator] = useState<DropIndicatorState | null>(null);
 
     const [slash, setSlash] = useState<SlashState>({
         open: false,
@@ -183,6 +196,30 @@ const BlockEditor = ({
                 top: Math.max(0, bRect.top - wRect.top + 2),
                 blockIndex
             });
+        }
+    }, []);
+
+    // 커서 아래(또는 blur 시 문서 끝)의 비어 있는 하단 블록 자동 삭제
+    const pruneTrailingEmptyBlocks = useCallback((ed: Editor, onBlur: boolean) => {
+        if (trimmingRef.current || isComposingRef.current) {
+            return;
+        }
+        const activeBlockIndex = onBlur
+            ? null
+            : ed.state.selection.$from.depth >= 1
+              ? ed.state.selection.$from.index(0)
+              : null;
+
+        const range = getTrailingEmptyTrimRange(ed.state.doc, activeBlockIndex);
+        if (!range) {
+            return;
+        }
+        trimmingRef.current = true;
+        try {
+            const tr = ed.state.tr.delete(range.from, range.to).setMeta('addToHistory', false);
+            ed.view.dispatch(tr);
+        } finally {
+            trimmingRef.current = false;
         }
     }, []);
 
@@ -285,13 +322,17 @@ const BlockEditor = ({
             ],
             content: initialContent,
             onUpdate: ({ editor: ed }) => {
-                onChange(ed.getJSON() as ProseMirrorDoc);
+                onChange(trimTrailingEmptyBlocksJson(ed.getJSON() as ProseMirrorDoc));
                 detectTriggers(ed);
                 syncGutterToSelection(ed);
             },
             onSelectionUpdate: ({ editor: ed }) => {
+                pruneTrailingEmptyBlocks(ed, false);
                 detectTriggers(ed);
                 syncGutterToSelection(ed);
+            },
+            onBlur: ({ editor: ed }) => {
+                pruneTrailingEmptyBlocks(ed, true);
             },
             editorProps: {
                 handlePaste: (view, event) => {
@@ -319,6 +360,13 @@ const BlockEditor = ({
                     return true;
                 },
                 handleDrop: (view, event) => {
+                    // 블록 핸들 드래그는 래퍼 onDrop이 처리하므로 ProseMirror 기본 드롭 무시
+                    if (
+                        dragBlockIdxRef.current !== null ||
+                        event.dataTransfer?.types.includes(BLOCK_DRAG_MIME)
+                    ) {
+                        return true;
+                    }
                     const files = Array.from(event.dataTransfer?.files ?? []).filter((f) =>
                         f.type.startsWith('image/')
                     );
@@ -410,31 +458,48 @@ const BlockEditor = ({
         [editor]
     );
 
-    const moveBlockByIndex = useCallback(
-        (fromIdx: number, toIdx: number) => {
-            if (!editor || fromIdx === toIdx) return;
+    // insertIndex(0..childCount) 슬롯으로 최상위 블록 이동
+    const moveBlockToInsertIndex = useCallback(
+        (fromIdx: number, insertIndex: number) => {
+            if (!editor) return;
             const doc = editor.state.doc;
-            if (fromIdx < 0 || fromIdx >= doc.childCount || toIdx < 0 || toIdx >= doc.childCount) {
+            if (
+                fromIdx < 0 ||
+                fromIdx >= doc.childCount ||
+                insertIndex < 0 ||
+                insertIndex > doc.childCount ||
+                insertIndex === fromIdx ||
+                insertIndex === fromIdx + 1
+            ) {
                 return;
             }
+
             const fromRange = getTopLevelRange(fromIdx);
-            const toRange = getTopLevelRange(toIdx);
-            if (!fromRange || !toRange) return;
+            if (!fromRange) return;
 
             const movingNode = doc.child(fromIdx);
+            const rawTargetPos =
+                insertIndex === doc.childCount
+                    ? doc.content.size
+                    : (getTopLevelRange(insertIndex)?.start ?? doc.content.size);
+
             const tr = editor.state.tr;
-            if (fromIdx < toIdx) {
-                tr.delete(fromRange.start, fromRange.end);
-                const adjustedInsert = toRange.end - movingNode.nodeSize;
-                tr.insert(adjustedInsert, movingNode);
-            } else {
-                tr.delete(fromRange.start, fromRange.end);
-                tr.insert(toRange.start, movingNode);
-            }
+            tr.delete(fromRange.start, fromRange.end);
+            const adjustedPos =
+                rawTargetPos > fromRange.start ? rawTargetPos - movingNode.nodeSize : rawTargetPos;
+            tr.insert(adjustedPos, movingNode);
             editor.view.dispatch(tr.scrollIntoView());
             setBlockMenuOpen(false);
         },
         [editor, getTopLevelRange]
+    );
+
+    const moveBlockStep = useCallback(
+        (fromIdx: number, delta: -1 | 1) => {
+            const targetInsert = delta === -1 ? fromIdx - 1 : fromIdx + 2;
+            moveBlockToInsertIndex(fromIdx, targetInsert);
+        },
+        [moveBlockToInsertIndex]
     );
 
     const deleteBlockByIndex = useCallback(
@@ -450,7 +515,7 @@ const BlockEditor = ({
     );
 
     const handleWrapperMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-        if (blockMenuOpen) return;
+        if (blockMenuOpen || dragBlockIdxRef.current !== null) return;
         const wrapper = containerRef.current;
         if (!wrapper) return;
         const pmRoot = wrapper.querySelector('.ProseMirror');
@@ -462,7 +527,7 @@ const BlockEditor = ({
             const el = children[i];
             if (!(el instanceof HTMLElement)) continue;
             const r = el.getBoundingClientRect();
-            if (e.clientY >= r.top - 4 && e.clientY <= r.bottom + 4) {
+            if (e.clientY >= r.top - 6 && e.clientY <= r.bottom + 6) {
                 setGutter({
                     visible: true,
                     top: Math.max(0, r.top - wRect.top + 2),
@@ -470,6 +535,54 @@ const BlockEditor = ({
                 });
                 return;
             }
+        }
+    };
+
+    const handleBlockDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+        if (dragBlockIdxRef.current === null) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+
+        const wrapper = containerRef.current;
+        const pmRoot = wrapper?.querySelector('.ProseMirror');
+        if (!wrapper || !pmRoot) return;
+
+        const wRect = wrapper.getBoundingClientRect();
+        const children = Array.from(pmRoot.children).filter(
+            (el): el is HTMLElement => el instanceof HTMLElement
+        );
+        if (children.length === 0) return;
+
+        for (let i = 0; i < children.length; i++) {
+            const r = children[i]!.getBoundingClientRect();
+            if (e.clientY < r.top + r.height / 2) {
+                setDropIndicator({
+                    insertIndex: i,
+                    top: Math.max(0, r.top - wRect.top - 4)
+                });
+                return;
+            }
+        }
+
+        const lastRect = children[children.length - 1]!.getBoundingClientRect();
+        setDropIndicator({
+            insertIndex: children.length,
+            top: lastRect.bottom - wRect.top + 4
+        });
+    };
+
+    const handleBlockDrop = (e: React.DragEvent<HTMLDivElement>) => {
+        const fromIdx = dragBlockIdxRef.current;
+        if (fromIdx === null) return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        const targetInsert = dropIndicator?.insertIndex;
+        dragBlockIdxRef.current = null;
+        setDropIndicator(null);
+
+        if (targetInsert !== undefined) {
+            moveBlockToInsertIndex(fromIdx, targetInsert);
         }
     };
 
@@ -816,21 +929,27 @@ const BlockEditor = ({
         <div
             ref={containerRef}
             onMouseMove={handleWrapperMouseMove}
-            onDragOver={(e) => {
-                if (dragBlockIdxRef.current !== null) {
-                    e.preventDefault();
+            onDragOver={handleBlockDragOver}
+            onDrop={handleBlockDrop}
+            onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setDropIndicator(null);
                 }
-            }}
-            onDrop={(e) => {
-                if (dragBlockIdxRef.current === null) return;
-                e.preventDefault();
-                const fromIdx = dragBlockIdxRef.current;
-                dragBlockIdxRef.current = null;
-                moveBlockByIndex(fromIdx, gutter.blockIndex);
             }}
             className="consider-editor relative"
         >
-            {/* 와이어프레임의 좌측 거터 (+ 블록 삽입 · ⋮⋮ 드래그/메뉴 핸들) */}
+            {/* 블록 드래그 중 삽입 위치 표시선 */}
+            {dropIndicator ? (
+                <div
+                    style={{ top: dropIndicator.top }}
+                    className="pointer-events-none absolute right-0 left-0 z-30 flex items-center"
+                >
+                    <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+                    <div className="h-0.5 flex-1 bg-[var(--accent)]" />
+                </div>
+            ) : null}
+
+            {/* 좌측 거터 (+ 블록 삽입 · ⋮⋮ 드래그/메뉴 핸들) */}
             {gutter.visible ? (
                 <div
                     style={{ top: gutter.top }}
@@ -845,23 +964,45 @@ const BlockEditor = ({
                     >
                         <Plus size={14} strokeWidth={1.5} />
                     </button>
-                    <button
-                        type="button"
+                    <div
+                        role="button"
+                        tabIndex={0}
                         draggable
-                        onDragStart={() => {
+                        onDragStart={(e) => {
                             dragBlockIdxRef.current = gutter.blockIndex;
+                            didDragRef.current = true;
                             setBlockMenuOpen(false);
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData(BLOCK_DRAG_MIME, String(gutter.blockIndex));
+                            const pmRoot = containerRef.current?.querySelector('.ProseMirror');
+                            const blockEl = pmRoot?.children[gutter.blockIndex];
+                            if (blockEl instanceof HTMLElement) {
+                                e.dataTransfer.setDragImage(blockEl, 16, 16);
+                            }
                         }}
                         onDragEnd={() => {
                             dragBlockIdxRef.current = null;
+                            setDropIndicator(null);
+                            window.setTimeout(() => {
+                                didDragRef.current = false;
+                            }, 50);
                         }}
-                        onClick={() => setBlockMenuOpen((o) => !o)}
+                        onClick={() => {
+                            if (didDragRef.current) return;
+                            setBlockMenuOpen((o) => !o);
+                        }}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setBlockMenuOpen((o) => !o);
+                            }
+                        }}
                         title={t('editor.blockMenu')}
                         aria-label={t('editor.blockMenu')}
                         className="flex h-6 w-4 cursor-grab items-center justify-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)] active:cursor-grabbing"
                     >
                         <GripVertical size={14} strokeWidth={1.5} />
-                    </button>
+                    </div>
 
                     {blockMenuOpen ? (
                         <div
@@ -870,9 +1011,7 @@ const BlockEditor = ({
                         >
                             <button
                                 type="button"
-                                onClick={() =>
-                                    moveBlockByIndex(gutter.blockIndex, gutter.blockIndex - 1)
-                                }
+                                onClick={() => moveBlockStep(gutter.blockIndex, -1)}
                                 className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
                             >
                                 <ArrowUp size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
@@ -880,9 +1019,7 @@ const BlockEditor = ({
                             </button>
                             <button
                                 type="button"
-                                onClick={() =>
-                                    moveBlockByIndex(gutter.blockIndex, gutter.blockIndex + 1)
-                                }
+                                onClick={() => moveBlockStep(gutter.blockIndex, 1)}
                                 className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
                             >
                                 <ArrowDown size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
@@ -910,7 +1047,6 @@ const BlockEditor = ({
                 className="hidden"
             />
 
-            {/* 텍스트 드래그 선택 시 플로팅 이슈 전환 버튼 */}
             {selectionBar.open ? (
                 <div
                     style={{ top: selectionBar.top, left: selectionBar.left }}
