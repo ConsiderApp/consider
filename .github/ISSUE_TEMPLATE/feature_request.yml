@@ -1,0 +1,19 @@
+name: Feature Request
+description: Propose a new feature or improvement for Consider
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Use case
+      description: Describe the workflow gap this solves.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Keep low-memory self-hosting constraints in mind.
+    validations:
+      required: true
