@@ -109,6 +109,10 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the database schema, API co
 
 Contributions and translations are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) before opening a pull request.
 
+## Authors
+
+- [zzansalt](https://github.com/zzansalt)
+
 ## License
 
 Licensed under the Apache License, Version 2.0. See [LICENSE.txt](LICENSE.txt) for details.
