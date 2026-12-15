@@ -6,7 +6,8 @@ import * as schema from './schema.js';
 export const sqlClient = postgres(config.databaseUrl, {
     max: 10,
     idle_timeout: 20,
-    connect_timeout: 10
+    connect_timeout: 10,
+    onnotice: () => {}
 });
 
 export const db = drizzle(sqlClient, { schema });

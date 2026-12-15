@@ -7,7 +7,9 @@ import { sqlClient } from './db/client.js';
 import { csrfProtection } from './middleware/csrf.js';
 import { handleAppError } from './middleware/error-handler.js';
 import { authRoutes } from './routes/auth.js';
+import { documentRoutes } from './routes/documents.js';
 import { setupRoutes } from './routes/setup.js';
+import { uploadDownloadRoutes, workspaceUploadRoutes } from './routes/uploads.js';
 import { workspaceRoutes } from './routes/workspaces.js';
 
 export function createApp(): Hono {
@@ -33,6 +35,9 @@ export function createApp(): Hono {
     app.route('/api/v1/setup', setupRoutes);
     app.route('/api/v1/auth', authRoutes);
     app.route('/api/v1/workspaces', workspaceRoutes);
+    app.route('/api/v1/w/:ws/docs', documentRoutes);
+    app.route('/api/v1/w/:ws/uploads', workspaceUploadRoutes);
+    app.route('/api/v1/uploads', uploadDownloadRoutes);
 
     // 프로덕션 단일 컨테이너 모드: 빌드된 SPA 정적 자산 서빙 및 fallback
     const publicDir = resolve(process.cwd(), 'public');

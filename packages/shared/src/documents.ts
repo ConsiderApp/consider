@@ -1,0 +1,72 @@
+import { z } from 'zod';
+
+export const proseMirrorDocSchema = z
+    .object({
+        type: z.literal('doc'),
+        content: z.array(z.record(z.unknown())).optional()
+    })
+    .passthrough();
+
+export type ProseMirrorDoc = z.infer<typeof proseMirrorDocSchema>;
+
+export const createDocumentSchema = z.object({
+    parentId: z.string().uuid().nullable().optional(),
+    title: z.string().max(200).optional(),
+    icon: z.string().max(40).nullable().optional(),
+    contentJson: proseMirrorDocSchema.optional()
+});
+
+export const updateDocumentSchema = z.object({
+    version: z.number().int().min(1),
+    title: z.string().max(200).optional(),
+    icon: z.string().max(40).nullable().optional(),
+    contentJson: proseMirrorDocSchema.optional()
+});
+
+export const moveDocumentSchema = z.object({
+    parentId: z.string().uuid().nullable(),
+    position: z.number().finite()
+});
+
+export const importMarkdownSchema = z.object({
+    parentId: z.string().uuid().nullable().optional(),
+    title: z.string().max(200).optional(),
+    markdown: z.string().max(500_000)
+});
+
+export interface DocumentTreeItemDto {
+    id: string;
+    workspaceId: string;
+    parentId: string | null;
+    title: string;
+    icon: string | null;
+    position: number;
+    version: number;
+    updatedAt: string;
+}
+
+export interface DocumentDetailDto extends DocumentTreeItemDto {
+    contentJson: ProseMirrorDoc;
+    deletedAt: string | null;
+    createdBy: string | null;
+    updatedBy: string | null;
+    createdAt: string;
+}
+
+export interface TrashDocumentDto {
+    id: string;
+    parentId: string | null;
+    title: string;
+    icon: string | null;
+    deletedAt: string;
+    deletedBy: string | null;
+}
+
+export interface AttachmentDto {
+    id: string;
+    url: string;
+    originalName: string;
+    mimeType: string;
+    sizeBytes: number;
+    createdAt: string;
+}

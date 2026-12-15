@@ -1,7 +1,7 @@
 import type { Locale, SessionUserDto, WorkspaceSummaryDto } from '@consider/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckSquare, FileText, Inbox } from 'lucide-react';
-import { useEffect } from 'react';
+import { CheckSquare, Inbox } from 'lucide-react';
+import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import AppShell from '../components/layout/AppShell.js';
 import SectionPlaceholder from '../components/layout/SectionPlaceholder.js';
@@ -10,6 +10,8 @@ import LoginPage from '../features/auth/LoginPage.js';
 import ResetPasswordPage from '../features/auth/ResetPasswordPage.js';
 import SetupPage from '../features/auth/SetupPage.js';
 import SettingsPage from '../features/workspaces/SettingsPage.js';
+
+const DocumentsPage = lazy(() => import('../features/docs/DocumentsPage.js'));
 import { useI18n } from '../i18n/index.js';
 import { ApiClientError, apiRequest } from '../lib/apiClient.js';
 import { useUIStore } from '../lib/useUIStore.js';
@@ -158,55 +160,61 @@ const App = () => {
                             activeWorkspace={activeWorkspace}
                             onSignOut={handleSignOut}
                         >
-                            <Routes>
-                                <Route
-                                    path="/documents"
-                                    element={
-                                        <SectionPlaceholder
-                                            icon={FileText}
-                                            title={t('pages.documentsTitle')}
-                                            description={t('pages.documentsEmpty')}
-                                        />
-                                    }
-                                />
-                                <Route
-                                    path="/issues"
-                                    element={
-                                        <SectionPlaceholder
-                                            icon={CheckSquare}
-                                            title={t('pages.issuesTitle')}
-                                            description={t('pages.issuesEmpty')}
-                                        />
-                                    }
-                                />
-                                <Route
-                                    path="/inbox"
-                                    element={
-                                        <SectionPlaceholder
-                                            icon={Inbox}
-                                            title={t('pages.inboxTitle')}
-                                            description={t('pages.inboxEmpty')}
-                                        />
-                                    }
-                                />
-                                <Route
-                                    path="/settings"
-                                    element={
-                                        <SettingsPage
-                                            user={authData.user}
-                                            workspace={activeWorkspace}
-                                            onProfileUpdated={(nextUser) => {
-                                                queryClient.setQueryData<AuthMeResponse | null>(
-                                                    ['auth-me'],
-                                                    (prev) =>
-                                                        prev ? { ...prev, user: nextUser } : prev
-                                                );
-                                            }}
-                                        />
-                                    }
-                                />
-                                <Route path="*" element={<Navigate to="/documents" replace />} />
-                            </Routes>
+                            <Suspense
+                                fallback={
+                                    <div className="flex h-full items-center justify-center text-[13px] text-[var(--text-muted)]">
+                                        {t('common.loading')}
+                                    </div>
+                                }
+                            >
+                                <Routes>
+                                    <Route
+                                        path="/documents"
+                                        element={<DocumentsPage workspace={activeWorkspace} />}
+                                    />
+                                    <Route
+                                        path="/documents/:docId"
+                                        element={<DocumentsPage workspace={activeWorkspace} />}
+                                    />
+                                    <Route
+                                        path="/issues"
+                                        element={
+                                            <SectionPlaceholder
+                                                icon={CheckSquare}
+                                                title={t('pages.issuesTitle')}
+                                                description={t('pages.issuesEmpty')}
+                                            />
+                                        }
+                                    />
+                                    <Route
+                                        path="/inbox"
+                                        element={
+                                            <SectionPlaceholder
+                                                icon={Inbox}
+                                                title={t('pages.inboxTitle')}
+                                                description={t('pages.inboxEmpty')}
+                                            />
+                                        }
+                                    />
+                                    <Route
+                                        path="/settings"
+                                        element={
+                                            <SettingsPage
+                                                user={authData.user}
+                                                workspace={activeWorkspace}
+                                                onProfileUpdated={(nextUser) => {
+                                                    queryClient.setQueryData<AuthMeResponse | null>(
+                                                        ['auth-me'],
+                                                        (prev) =>
+                                                            prev ? { ...prev, user: nextUser } : prev
+                                                    );
+                                                }}
+                                            />
+                                        }
+                                    />
+                                    <Route path="*" element={<Navigate to="/documents" replace />} />
+                                </Routes>
+                            </Suspense>
                         </AppShell>
                     ) : (
                         <Navigate to="/login" replace />
