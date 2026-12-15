@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@consider/shared": "workspace:*",
-    "@hono/node-server": "^1.14.1",
+    "@hono/node-server": "^2.1.11",
     "drizzle-orm": "^0.41.0",
     "hono": "^4.7.5",
     "postgres": "^3.4.5",
