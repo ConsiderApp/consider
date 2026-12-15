@@ -28,6 +28,27 @@ export const authRoutes = new Hono<{ Variables: AuthContextVariables }>();
 const loginRateLimit = createRateLimitMiddleware('auth-login', 10, 60_000);
 const tokenActionRateLimit = createRateLimitMiddleware('auth-token', 10, 60_000);
 
+const USER_PUBLIC_COLUMNS = {
+    id: users.id,
+    email: users.email,
+    name: users.name,
+    avatarUrl: users.avatarUrl,
+    locale: users.locale,
+    mustChangePassword: users.mustChangePassword
+};
+
+async function getMemberRole(
+    workspaceId: string,
+    userId: string
+): Promise<WorkspaceRole | undefined> {
+    const [row] = await db
+        .select({ role: workspaceMembers.role })
+        .from(workspaceMembers)
+        .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)))
+        .limit(1);
+    return row?.role as WorkspaceRole | undefined;
+}
+
 async function getUserWorkspaces(userId: string) {
     return db
         .select({
@@ -107,14 +128,7 @@ authRoutes.patch('/me', requireAuth, async (c) => {
             ...(body.locale !== undefined ? { locale: body.locale } : {})
         })
         .where(eq(users.id, user.id))
-        .returning({
-            id: users.id,
-            email: users.email,
-            name: users.name,
-            avatarUrl: users.avatarUrl,
-            locale: users.locale,
-            mustChangePassword: users.mustChangePassword
-        });
+        .returning(USER_PUBLIC_COLUMNS);
 
     return c.json({ data: { user: updated! } });
 });
@@ -149,59 +163,23 @@ authRoutes.post('/tokens', requireAuth, async (c) => {
     const actor = c.get('user');
     const body = createAuthTokenSchema.parse(await c.req.json());
 
-    if (body.kind === 'invite') {
-        if (!body.workspaceId) {
-            throw new AppError(400, ERROR_CODES.VALIDATION, { field: 'workspaceId' });
-        }
-        const [membership] = await db
-            .select({ role: workspaceMembers.role })
-            .from(workspaceMembers)
-            .where(
-                and(
-                    eq(workspaceMembers.workspaceId, body.workspaceId),
-                    eq(workspaceMembers.userId, actor.id)
-                )
-            )
-            .limit(1);
+    if (!body.workspaceId) {
+        throw new AppError(400, ERROR_CODES.VALIDATION, { field: 'workspaceId' });
+    }
+    if (body.kind === 'password_reset' && !body.targetUserId) {
+        throw new AppError(400, ERROR_CODES.VALIDATION, {
+            fields: ['workspaceId', 'targetUserId']
+        });
+    }
 
-        if (!membership || (membership.role !== 'owner' && membership.role !== 'admin')) {
-            throw new AppError(403, ERROR_CODES.FORBIDDEN);
-        }
-    } else {
-        if (!body.targetUserId || !body.workspaceId) {
-            throw new AppError(400, ERROR_CODES.VALIDATION, {
-                fields: ['workspaceId', 'targetUserId']
-            });
-        }
-        const [actorMembership] = await db
-            .select({ role: workspaceMembers.role })
-            .from(workspaceMembers)
-            .where(
-                and(
-                    eq(workspaceMembers.workspaceId, body.workspaceId),
-                    eq(workspaceMembers.userId, actor.id)
-                )
-            )
-            .limit(1);
+    const actorRole = await getMemberRole(body.workspaceId, actor.id);
+    if (!actorRole || (actorRole !== 'owner' && actorRole !== 'admin')) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
 
-        const [targetMembership] = await db
-            .select({ role: workspaceMembers.role })
-            .from(workspaceMembers)
-            .where(
-                and(
-                    eq(workspaceMembers.workspaceId, body.workspaceId),
-                    eq(workspaceMembers.userId, body.targetUserId)
-                )
-            )
-            .limit(1);
-
-        const actorRole = actorMembership?.role as WorkspaceRole | undefined;
-        const targetRole = targetMembership?.role as WorkspaceRole | undefined;
-
-        if (!actorRole || !targetRole || (actorRole !== 'owner' && actorRole !== 'admin')) {
-            throw new AppError(403, ERROR_CODES.FORBIDDEN);
-        }
-        if (targetRole === 'owner' && actorRole !== 'owner') {
+    if (body.kind === 'password_reset') {
+        const targetRole = await getMemberRole(body.workspaceId, body.targetUserId!);
+        if (!targetRole || (targetRole === 'owner' && actorRole !== 'owner')) {
             throw new AppError(403, ERROR_CODES.FORBIDDEN);
         }
     }
@@ -313,14 +291,7 @@ authRoutes.post('/accept-invite', tokenActionRateLimit, async (c) => {
                 locale: 'en',
                 mustChangePassword: false
             })
-            .returning({
-                id: users.id,
-                email: users.email,
-                name: users.name,
-                avatarUrl: users.avatarUrl,
-                locale: users.locale,
-                mustChangePassword: users.mustChangePassword
-            });
+            .returning(USER_PUBLIC_COLUMNS);
 
         await tx.insert(workspaceMembers).values({
             workspaceId: consumed.workspaceId,

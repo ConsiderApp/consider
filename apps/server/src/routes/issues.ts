@@ -41,6 +41,33 @@ const EMPTY_DOC: ProseMirrorDoc = {
 };
 
 type IssueRow = typeof issues.$inferSelect;
+type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function attachValidLabels(
+    tx: DbTx,
+    workspaceId: string,
+    issueId: string,
+    labelIds: string[]
+): Promise<void> {
+    if (labelIds.length === 0) return;
+    const validLabels = await tx
+        .select({ id: labels.id })
+        .from(labels)
+        .where(and(eq(labels.workspaceId, workspaceId), inArray(labels.id, labelIds)));
+    if (validLabels.length > 0) {
+        await tx
+            .insert(issueLabels)
+            .values(validLabels.map((l) => ({ issueId, labelId: l.id })));
+    }
+}
+
+const TRACKED_ISSUE_FIELDS = [
+    { key: 'title', action: 'title' },
+    { key: 'status', action: 'status' },
+    { key: 'priority', action: 'priority' },
+    { key: 'assigneeId', action: 'assignee' },
+    { key: 'cycleId', action: 'cycle' }
+] as const;
 
 async function hydrateIssueSummaries(
     workspaceId: string,
@@ -264,20 +291,8 @@ issueRoutes.post('/', async (c) => {
             })
             .returning();
 
-        if (body.labelIds && body.labelIds.length > 0) {
-            const validLabels = await tx
-                .select({ id: labels.id })
-                .from(labels)
-                .where(and(eq(labels.workspaceId, workspaceId), inArray(labels.id, body.labelIds)));
-
-            if (validLabels.length > 0) {
-                await tx.insert(issueLabels).values(
-                    validLabels.map((l) => ({
-                        issueId: inserted!.id,
-                        labelId: l.id
-                    }))
-                );
-            }
+        if (body.labelIds) {
+            await attachValidLabels(tx, workspaceId, inserted!.id, body.labelIds);
         }
 
         await syncEntityLinks(tx, workspaceId, 'issue', inserted!.id, descriptionJson);
@@ -433,40 +448,14 @@ issueRoutes.patch('/:id', async (c) => {
         };
         const activitiesToLog: Array<{ action: string; payload: Record<string, unknown> }> = [];
 
-        if (body.title !== undefined && body.title !== existing.title) {
-            patch.title = body.title;
-            activitiesToLog.push({
-                action: 'title',
-                payload: { from: existing.title, to: body.title }
-            });
-        }
-        if (body.status !== undefined && body.status !== existing.status) {
-            patch.status = body.status;
-            activitiesToLog.push({
-                action: 'status',
-                payload: { from: existing.status, to: body.status }
-            });
-        }
-        if (body.priority !== undefined && body.priority !== existing.priority) {
-            patch.priority = body.priority;
-            activitiesToLog.push({
-                action: 'priority',
-                payload: { from: existing.priority, to: body.priority }
-            });
-        }
-        if (body.assigneeId !== undefined && body.assigneeId !== existing.assigneeId) {
-            patch.assigneeId = body.assigneeId;
-            activitiesToLog.push({
-                action: 'assignee',
-                payload: { from: existing.assigneeId, to: body.assigneeId }
-            });
-        }
-        if (body.cycleId !== undefined && body.cycleId !== existing.cycleId) {
-            patch.cycleId = body.cycleId;
-            activitiesToLog.push({
-                action: 'cycle',
-                payload: { from: existing.cycleId, to: body.cycleId }
-            });
+        for (const { key, action } of TRACKED_ISSUE_FIELDS) {
+            if (body[key] !== undefined && body[key] !== existing[key]) {
+                patch[key] = body[key];
+                activitiesToLog.push({
+                    action,
+                    payload: { from: existing[key], to: body[key] }
+                });
+            }
         }
         if (body.parentIssueId !== undefined) {
             patch.parentIssueId = body.parentIssueId;
@@ -487,19 +476,7 @@ issueRoutes.patch('/:id', async (c) => {
 
         if (body.labelIds !== undefined) {
             await tx.delete(issueLabels).where(eq(issueLabels.issueId, issueId));
-            if (body.labelIds.length > 0) {
-                const validLabels = await tx
-                    .select({ id: labels.id })
-                    .from(labels)
-                    .where(
-                        and(eq(labels.workspaceId, workspaceId), inArray(labels.id, body.labelIds))
-                    );
-                if (validLabels.length > 0) {
-                    await tx.insert(issueLabels).values(
-                        validLabels.map((l) => ({ issueId, labelId: l.id }))
-                    );
-                }
-            }
+            await attachValidLabels(tx, workspaceId, issueId, body.labelIds);
         }
 
         if (body.descriptionJson !== undefined) {

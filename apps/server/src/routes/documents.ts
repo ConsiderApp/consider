@@ -31,6 +31,60 @@ const EMPTY_DOC: ProseMirrorDoc = {
     content: [{ type: 'paragraph' }]
 };
 
+type DocumentRow = typeof documents.$inferSelect;
+
+function serializeDocument(doc: DocumentRow) {
+    return {
+        id: doc.id,
+        workspaceId: doc.workspaceId,
+        parentId: doc.parentId,
+        title: doc.title,
+        icon: doc.icon,
+        contentJson: doc.contentJson,
+        position: doc.position,
+        version: doc.version,
+        deletedAt: doc.deletedAt ? doc.deletedAt.toISOString() : null,
+        createdBy: doc.createdBy,
+        updatedBy: doc.updatedBy,
+        createdAt: doc.createdAt.toISOString(),
+        updatedAt: doc.updatedAt.toISOString()
+    };
+}
+
+async function assertActiveParent(workspaceId: string, parentId: string | null): Promise<void> {
+    if (!parentId) return;
+    const [parent] = await db
+        .select({ id: documents.id })
+        .from(documents)
+        .where(
+            and(
+                eq(documents.id, parentId),
+                eq(documents.workspaceId, workspaceId),
+                isNull(documents.deletedAt)
+            )
+        )
+        .limit(1);
+    if (!parent) {
+        throw new AppError(404, ERROR_CODES.NOT_FOUND);
+    }
+}
+
+async function getNextSiblingPosition(workspaceId: string, parentId: string | null): Promise<number> {
+    const siblings = await db
+        .select({ position: documents.position })
+        .from(documents)
+        .where(
+            and(
+                eq(documents.workspaceId, workspaceId),
+                parentId ? eq(documents.parentId, parentId) : isNull(documents.parentId),
+                isNull(documents.deletedAt)
+            )
+        )
+        .orderBy(desc(documents.position))
+        .limit(1);
+    return (siblings[0]?.position ?? 0) + 1000;
+}
+
 function collectSubtreeIds(
     allRows: Array<{ id: string; parentId: string | null }>,
     rootId: string
@@ -111,37 +165,9 @@ documentRoutes.post('/', async (c) => {
     const body = createDocumentSchema.parse(await c.req.json());
 
     const parentId = body.parentId ?? null;
-    if (parentId) {
-        const [parent] = await db
-            .select({ id: documents.id })
-            .from(documents)
-            .where(
-                and(
-                    eq(documents.id, parentId),
-                    eq(documents.workspaceId, workspaceId),
-                    isNull(documents.deletedAt)
-                )
-            )
-            .limit(1);
-        if (!parent) {
-            throw new AppError(404, ERROR_CODES.NOT_FOUND);
-        }
-    }
+    await assertActiveParent(workspaceId, parentId);
 
-    const siblings = await db
-        .select({ position: documents.position })
-        .from(documents)
-        .where(
-            and(
-                eq(documents.workspaceId, workspaceId),
-                parentId ? eq(documents.parentId, parentId) : isNull(documents.parentId),
-                isNull(documents.deletedAt)
-            )
-        )
-        .orderBy(desc(documents.position))
-        .limit(1);
-
-    const nextPosition = (siblings[0]?.position ?? 0) + 1000;
+    const nextPosition = await getNextSiblingPosition(workspaceId, parentId);
     const contentJson = body.contentJson ?? EMPTY_DOC;
     const searchText = extractPlainText(contentJson);
 
@@ -166,26 +192,7 @@ documentRoutes.post('/', async (c) => {
         return doc!;
     });
 
-    return c.json(
-        {
-            data: {
-                id: created.id,
-                workspaceId: created.workspaceId,
-                parentId: created.parentId,
-                title: created.title,
-                icon: created.icon,
-                contentJson: created.contentJson,
-                position: created.position,
-                version: created.version,
-                deletedAt: null,
-                createdBy: created.createdBy,
-                updatedBy: created.updatedBy,
-                createdAt: created.createdAt.toISOString(),
-                updatedAt: created.updatedAt.toISOString()
-            }
-        },
-        201
-    );
+    return c.json({ data: serializeDocument(created) }, 201);
 });
 
 documentRoutes.post('/import-markdown', async (c) => {
@@ -196,22 +203,10 @@ documentRoutes.post('/import-markdown', async (c) => {
     const { inferredTitle, doc } = markdownToProsemirror(body.markdown);
     const title = (body.title?.trim() || inferredTitle || 'Imported document').slice(0, 200);
     const parentId = body.parentId ?? null;
+    await assertActiveParent(workspaceId, parentId);
+
     const searchText = extractPlainText(doc);
-
-    const siblings = await db
-        .select({ position: documents.position })
-        .from(documents)
-        .where(
-            and(
-                eq(documents.workspaceId, workspaceId),
-                parentId ? eq(documents.parentId, parentId) : isNull(documents.parentId),
-                isNull(documents.deletedAt)
-            )
-        )
-        .orderBy(desc(documents.position))
-        .limit(1);
-
-    const nextPosition = (siblings[0]?.position ?? 0) + 1000;
+    const nextPosition = await getNextSiblingPosition(workspaceId, parentId);
 
     const created = await db.transaction(async (tx) => {
         const [inserted] = await tx
@@ -233,26 +228,7 @@ documentRoutes.post('/import-markdown', async (c) => {
         return inserted!;
     });
 
-    return c.json(
-        {
-            data: {
-                id: created.id,
-                workspaceId: created.workspaceId,
-                parentId: created.parentId,
-                title: created.title,
-                icon: created.icon,
-                contentJson: created.contentJson,
-                position: created.position,
-                version: created.version,
-                deletedAt: null,
-                createdBy: created.createdBy,
-                updatedBy: created.updatedBy,
-                createdAt: created.createdAt.toISOString(),
-                updatedAt: created.updatedAt.toISOString()
-            }
-        },
-        201
-    );
+    return c.json({ data: serializeDocument(created) }, 201);
 });
 
 documentRoutes.get('/:id/export.md', async (c) => {
@@ -296,23 +272,7 @@ documentRoutes.get('/:id', async (c) => {
         throw new AppError(404, ERROR_CODES.NOT_FOUND);
     }
 
-    return c.json({
-        data: {
-            id: doc.id,
-            workspaceId: doc.workspaceId,
-            parentId: doc.parentId,
-            title: doc.title,
-            icon: doc.icon,
-            contentJson: doc.contentJson,
-            position: doc.position,
-            version: doc.version,
-            deletedAt: doc.deletedAt ? doc.deletedAt.toISOString() : null,
-            createdBy: doc.createdBy,
-            updatedBy: doc.updatedBy,
-            createdAt: doc.createdAt.toISOString(),
-            updatedAt: doc.updatedAt.toISOString()
-        }
-    });
+    return c.json({ data: serializeDocument(doc) });
 });
 
 documentRoutes.patch('/:id', async (c) => {
@@ -375,23 +335,7 @@ documentRoutes.patch('/:id', async (c) => {
         return saved;
     });
 
-    return c.json({
-        data: {
-            id: updated.id,
-            workspaceId: updated.workspaceId,
-            parentId: updated.parentId,
-            title: updated.title,
-            icon: updated.icon,
-            contentJson: updated.contentJson,
-            position: updated.position,
-            version: updated.version,
-            deletedAt: null,
-            createdBy: updated.createdBy,
-            updatedBy: updated.updatedBy,
-            createdAt: updated.createdAt.toISOString(),
-            updatedAt: updated.updatedAt.toISOString()
-        }
-    });
+    return c.json({ data: serializeDocument(updated) });
 });
 
 documentRoutes.patch('/:id/move', async (c) => {
@@ -513,22 +457,7 @@ documentRoutes.post('/:id/duplicate', async (c) => {
         throw new AppError(404, ERROR_CODES.NOT_FOUND);
     }
 
-    const siblings = await db
-        .select({ position: documents.position })
-        .from(documents)
-        .where(
-            and(
-                eq(documents.workspaceId, workspaceId),
-                source.parentId
-                    ? eq(documents.parentId, source.parentId)
-                    : isNull(documents.parentId),
-                isNull(documents.deletedAt)
-            )
-        )
-        .orderBy(desc(documents.position))
-        .limit(1);
-
-    const nextPosition = (siblings[0]?.position ?? 0) + 1000;
+    const nextPosition = await getNextSiblingPosition(workspaceId, source.parentId);
     const copyTitle = `${source.title.trim() || 'Untitled'} (Copy)`.slice(0, 200);
     const contentJson = source.contentJson as ProseMirrorDoc;
 
@@ -553,26 +482,7 @@ documentRoutes.post('/:id/duplicate', async (c) => {
         return inserted!;
     });
 
-    return c.json(
-        {
-            data: {
-                id: duplicated.id,
-                workspaceId: duplicated.workspaceId,
-                parentId: duplicated.parentId,
-                title: duplicated.title,
-                icon: duplicated.icon,
-                contentJson: duplicated.contentJson,
-                position: duplicated.position,
-                version: duplicated.version,
-                deletedAt: null,
-                createdBy: duplicated.createdBy,
-                updatedBy: duplicated.updatedBy,
-                createdAt: duplicated.createdAt.toISOString(),
-                updatedAt: duplicated.updatedAt.toISOString()
-            }
-        },
-        201
-    );
+    return c.json({ data: serializeDocument(duplicated) }, 201);
 });
 
 documentRoutes.post('/:id/restore', async (c) => {

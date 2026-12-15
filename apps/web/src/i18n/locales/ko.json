@@ -8,15 +8,13 @@
     "copy": "복사",
     "copied": "복사됨",
     "remove": "제거",
-    "search": "검색",
     "globalSearch": "전체 검색",
     "signOut": "로그아웃",
     "darkMode": "다크 모드",
     "lightMode": "라이트 모드",
     "language": "언어",
     "back": "이전",
-    "continue": "다음",
-    "close": "닫기"
+    "continue": "다음"
   },
   "nav": {
     "inbox": "수신함",
@@ -81,14 +79,11 @@
     "inviteLinkDesc": "7일간 유효한 1회용 초대 링크를 생성합니다",
     "generateInvite": "초대 링크 생성",
     "resetLink": "재설정 링크",
-    "resetLinkGenerated": "1회용 비밀번호 재설정 링크가 복사되었습니다",
-    "noMembers": "등록된 멤버가 없습니다"
+    "resetLinkGenerated": "1회용 비밀번호 재설정 링크가 복사되었습니다"
   },
   "pages": {
     "documentsTitle": "문서",
     "documentsEmpty": "문서를 선택하거나 새 문서를 만들어 보세요",
-    "issuesTitle": "이슈",
-    "issuesEmpty": "이슈 리스트와 칸반 보드는 Phase 3에서 구현됩니다",
     "inboxTitle": "수신함",
     "inboxEmpty": "읽지 않은 알림이 없습니다"
   },
@@ -114,8 +109,6 @@
     "navBack": "이전 문서",
     "navForward": "다음 문서",
     "categoryEmpty": "이 카테고리에 문서가 없습니다",
-    "moveUp": "위로 이동",
-    "moveDown": "아래로 이동",
     "exportMd": "Markdown 내보내기",
     "importMd": "Markdown 가져오기",
     "saving": "저장 중",
@@ -173,12 +166,10 @@
     "boardView": "보드",
     "filterPlaceholder": "이슈 필터링",
     "allStatuses": "모든 상태",
-    "allPriorities": "모든 우선순위",
     "allCycles": "모든 사이클",
     "noCycle": "사이클 없음",
     "unassigned": "담당자 없음",
     "titlePlaceholder": "이슈 제목",
-    "descriptionLabel": "설명",
     "properties": "속성",
     "statusLabel": "상태",
     "priorityLabel": "우선순위",

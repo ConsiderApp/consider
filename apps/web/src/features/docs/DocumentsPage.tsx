@@ -165,22 +165,10 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
     const canGoBack = docHistory.index > 0;
     const canGoForward = docHistory.index >= 0 && docHistory.index < docHistory.stack.length - 1;
 
-    const handleNavBack = () => {
-        if (!canGoBack) return;
-        const nextIdx = docHistory.index - 1;
+    const stepHistory = (delta: -1 | 1) => {
+        const nextIdx = docHistory.index + delta;
         const targetId = docHistory.stack[nextIdx];
-        if (!targetId) return;
-        navigatingHistoryRef.current = true;
-        setDocHistory((prev) => ({ ...prev, index: nextIdx }));
-        setShowTrash(false);
-        navigate(`/documents/${targetId}`);
-    };
-
-    const handleNavForward = () => {
-        if (!canGoForward) return;
-        const nextIdx = docHistory.index + 1;
-        const targetId = docHistory.stack[nextIdx];
-        if (!targetId) return;
+        if (nextIdx < 0 || nextIdx >= docHistory.stack.length || !targetId) return;
         navigatingHistoryRef.current = true;
         setDocHistory((prev) => ({ ...prev, index: nextIdx }));
         setShowTrash(false);
@@ -267,21 +255,19 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
         }
     });
 
+    const ensureCategoryId = async (): Promise<string> => {
+        const existingCat = treeItems.find((i) => i.parentId === null);
+        if (existingCat) return existingCat.id;
+        const newCat = await apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs`, {
+            method: 'POST',
+            body: JSON.stringify({ parentId: null, title: `${t('docs.newCategory')} 1` })
+        });
+        return newCat.id;
+    };
+
     const createPageMutation = useMutation({
         mutationFn: async (parentId: string | null) => {
-            let targetParentId = parentId;
-            if (!targetParentId) {
-                const existingCat = treeItems.find((i) => i.parentId === null);
-                if (existingCat) {
-                    targetParentId = existingCat.id;
-                } else {
-                    const newCat = await apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs`, {
-                        method: 'POST',
-                        body: JSON.stringify({ parentId: null, title: `${t('docs.newCategory')} 1` })
-                    });
-                    targetParentId = newCat.id;
-                }
-            }
+            const targetParentId = parentId ?? (await ensureCategoryId());
             return apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs`, {
                 method: 'POST',
                 body: JSON.stringify({ parentId: targetParentId, title: '' })
@@ -368,14 +354,7 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
 
     const importMdMutation = useMutation({
         mutationFn: async (vars: { title: string; markdown: string }) => {
-            let parentId = treeItems.find((i) => i.parentId === null)?.id ?? null;
-            if (!parentId) {
-                const newCat = await apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs`, {
-                    method: 'POST',
-                    body: JSON.stringify({ parentId: null, title: `${t('docs.newCategory')} 1` })
-                });
-                parentId = newCat.id;
-            }
+            const parentId = await ensureCategoryId();
             return apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs/import-markdown`, {
                 method: 'POST',
                 body: JSON.stringify({ ...vars, parentId })
@@ -589,7 +568,7 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                                 <button
                                     type="button"
                                     disabled={!canGoBack}
-                                    onClick={handleNavBack}
+                                    onClick={() => stepHistory(-1)}
                                     title={t('docs.navBack')}
                                     aria-label={t('docs.navBack')}
                                     className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-30"
@@ -599,7 +578,7 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                                 <button
                                     type="button"
                                     disabled={!canGoForward}
-                                    onClick={handleNavForward}
+                                    onClick={() => stepHistory(1)}
                                     title={t('docs.navForward')}
                                     aria-label={t('docs.navForward')}
                                     className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-30"

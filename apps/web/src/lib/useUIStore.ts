@@ -11,14 +11,21 @@ interface StoredWidths {
     inspectorWidth: number;
 }
 
+const WIDTH_BOUNDS: Record<keyof StoredWidths, [number, number]> = {
+    sidebarWidth: [156, 260],
+    docsPanelWidth: [172, 340],
+    inspectorWidth: [210, 340]
+};
+
 const DEFAULT_WIDTHS: StoredWidths = {
     sidebarWidth: 188,
     docsPanelWidth: 240,
     inspectorWidth: 272
 };
 
-function clamp(val: number, min: number, max: number): number {
-    return Math.min(max, Math.max(min, Math.round(val)));
+function clampWidth(key: keyof StoredWidths, val: number | undefined): number {
+    const [min, max] = WIDTH_BOUNDS[key];
+    return Math.min(max, Math.max(min, Math.round(val ?? DEFAULT_WIDTHS[key])));
 }
 
 function loadInitialTheme(): ThemeMode {
@@ -35,9 +42,9 @@ function loadStoredWidths(): StoredWidths {
         if (!raw) return DEFAULT_WIDTHS;
         const parsed = JSON.parse(raw) as Partial<StoredWidths>;
         return {
-            sidebarWidth: clamp(parsed.sidebarWidth ?? DEFAULT_WIDTHS.sidebarWidth, 156, 260),
-            docsPanelWidth: clamp(parsed.docsPanelWidth ?? DEFAULT_WIDTHS.docsPanelWidth, 172, 340),
-            inspectorWidth: clamp(parsed.inspectorWidth ?? DEFAULT_WIDTHS.inspectorWidth, 210, 340)
+            sidebarWidth: clampWidth('sidebarWidth', parsed.sidebarWidth),
+            docsPanelWidth: clampWidth('docsPanelWidth', parsed.docsPanelWidth),
+            inspectorWidth: clampWidth('inspectorWidth', parsed.inspectorWidth)
         };
     } catch {
         return DEFAULT_WIDTHS;
@@ -71,55 +78,42 @@ const initialTheme = loadInitialTheme();
 const initialWidths = loadStoredWidths();
 document.documentElement.setAttribute('data-theme', initialTheme);
 
-export const useUIStore = create<UIState>((set) => ({
-    theme: initialTheme,
-    sidebarOpen: true,
-    ...initialWidths,
-    paletteOpen: false,
-    activeWorkspaceId: null,
-    setTheme: (theme) => {
-        document.documentElement.setAttribute('data-theme', theme);
-        localStorage.setItem(THEME_KEY, theme);
-        set({ theme });
-    },
-    toggleTheme: () =>
+export const useUIStore = create<UIState>((set) => {
+    const updateWidth = (key: keyof StoredWidths, width: number) =>
         set((state) => {
-            const next: ThemeMode = state.theme === 'dark' ? 'light' : 'dark';
-            document.documentElement.setAttribute('data-theme', next);
-            localStorage.setItem(THEME_KEY, next);
-            return { theme: next };
-        }),
-    toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
-    setSidebarWidth: (width) =>
-        set((state) => {
-            const sidebarWidth = clamp(width, 156, 260);
-            persistWidths({
-                sidebarWidth,
-                docsPanelWidth: state.docsPanelWidth,
-                inspectorWidth: state.inspectorWidth
-            });
-            return { sidebarWidth };
-        }),
-    setDocsPanelWidth: (width) =>
-        set((state) => {
-            const docsPanelWidth = clamp(width, 172, 340);
-            persistWidths({
-                sidebarWidth: state.sidebarWidth,
-                docsPanelWidth,
-                inspectorWidth: state.inspectorWidth
-            });
-            return { docsPanelWidth };
-        }),
-    setInspectorWidth: (width) =>
-        set((state) => {
-            const inspectorWidth = clamp(width, 210, 340);
-            persistWidths({
+            const next: StoredWidths = {
                 sidebarWidth: state.sidebarWidth,
                 docsPanelWidth: state.docsPanelWidth,
-                inspectorWidth
-            });
-            return { inspectorWidth };
-        }),
-    setPaletteOpen: (open) => set({ paletteOpen: open }),
-    setActiveWorkspaceId: (id) => set({ activeWorkspaceId: id })
-}));
+                inspectorWidth: state.inspectorWidth,
+                [key]: clampWidth(key, width)
+            };
+            persistWidths(next);
+            return { [key]: next[key] } as Pick<StoredWidths, typeof key>;
+        });
+
+    return {
+        theme: initialTheme,
+        sidebarOpen: true,
+        ...initialWidths,
+        paletteOpen: false,
+        activeWorkspaceId: null,
+        setTheme: (theme) => {
+            document.documentElement.setAttribute('data-theme', theme);
+            localStorage.setItem(THEME_KEY, theme);
+            set({ theme });
+        },
+        toggleTheme: () =>
+            set((state) => {
+                const next: ThemeMode = state.theme === 'dark' ? 'light' : 'dark';
+                document.documentElement.setAttribute('data-theme', next);
+                localStorage.setItem(THEME_KEY, next);
+                return { theme: next };
+            }),
+        toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
+        setSidebarWidth: (width) => updateWidth('sidebarWidth', width),
+        setDocsPanelWidth: (width) => updateWidth('docsPanelWidth', width),
+        setInspectorWidth: (width) => updateWidth('inspectorWidth', width),
+        setPaletteOpen: (open) => set({ paletteOpen: open }),
+        setActiveWorkspaceId: (id) => set({ activeWorkspaceId: id })
+    };
+});

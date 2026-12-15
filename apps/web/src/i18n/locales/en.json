@@ -8,15 +8,13 @@
     "copy": "Copy",
     "copied": "Copied",
     "remove": "Remove",
-    "search": "Search",
     "globalSearch": "Global search",
     "signOut": "Sign out",
     "darkMode": "Dark mode",
     "lightMode": "Light mode",
     "language": "Language",
     "back": "Back",
-    "continue": "Continue",
-    "close": "Close"
+    "continue": "Continue"
   },
   "nav": {
     "inbox": "Inbox",
@@ -81,14 +79,11 @@
     "inviteLinkDesc": "Generate a single-use link valid for 7 days",
     "generateInvite": "Generate invite link",
     "resetLink": "Reset link",
-    "resetLinkGenerated": "One-time password reset link copied",
-    "noMembers": "No members found"
+    "resetLinkGenerated": "One-time password reset link copied"
   },
   "pages": {
     "documentsTitle": "Documents",
     "documentsEmpty": "Select a document or create a new one",
-    "issuesTitle": "Issues",
-    "issuesEmpty": "Issue list and Kanban board arrive in Phase 3",
     "inboxTitle": "Inbox",
     "inboxEmpty": "No unread notifications"
   },
@@ -114,8 +109,6 @@
     "navBack": "Previous document",
     "navForward": "Next document",
     "categoryEmpty": "No pages in this category",
-    "moveUp": "Move up",
-    "moveDown": "Move down",
     "exportMd": "Export Markdown",
     "importMd": "Import Markdown",
     "saving": "Saving",
@@ -173,12 +166,10 @@
     "boardView": "Board",
     "filterPlaceholder": "Filter issues",
     "allStatuses": "All statuses",
-    "allPriorities": "All priorities",
     "allCycles": "All cycles",
     "noCycle": "No cycle",
     "unassigned": "Unassigned",
     "titlePlaceholder": "Issue title",
-    "descriptionLabel": "Description",
     "properties": "Properties",
     "statusLabel": "Status",
     "priorityLabel": "Priority",

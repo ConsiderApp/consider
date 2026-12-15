@@ -297,7 +297,6 @@ const IssuesPage = ({ workspace }: IssuesPageProps) => {
                     >
                         <Plus size={14} strokeWidth={1.5} />
                         <span>{t('issues.newIssue')}</span>
-                        <span className="font-mono-tabular ml-0.5 opacity-60">C</span>
                     </button>
                 </div>
             </div>
