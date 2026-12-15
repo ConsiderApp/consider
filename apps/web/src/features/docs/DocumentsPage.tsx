@@ -8,21 +8,13 @@ import {
 } from '@consider/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Editor } from '@tiptap/react';
-import {
-    Copy,
-    Download,
-    FilePlus,
-    FileText,
-    RotateCcw,
-    Trash2,
-    Upload
-} from 'lucide-react';
+import { Copy, Download, FileText, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import BacklinksPanel from '../../components/editor/BacklinksPanel.js';
 import BlockEditor from '../../components/editor/BlockEditor.js';
 import { useI18n } from '../../i18n/index.js';
 import { ApiClientError, apiRequest } from '../../lib/apiClient.js';
+import DocumentOutline from './DocumentOutline.js';
 import DocumentTree from './DocumentTree.js';
 
 interface DocumentsPageProps {
@@ -43,12 +35,15 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
         content: [{ type: 'paragraph' }]
     });
     const [version, setVersion] = useState(1);
-    const [saveState, setSaveState] = useState<'saved' | 'unsaved' | 'saving' | 'conflict'>('saved');
+    const [saveState, setSaveState] = useState<'saved' | 'unsaved' | 'saving' | 'conflict'>(
+        'saved'
+    );
     const [uploadStatus, setUploadStatus] = useState<'idle' | 'uploading' | 'error'>('idle');
     const [copiedLocal, setCopiedLocal] = useState(false);
 
     const saveTimerRef = useRef<number | null>(null);
     const editorRef = useRef<Editor | null>(null);
+    const editorScrollRef = useRef<HTMLDivElement>(null);
     const mdInputRef = useRef<HTMLInputElement>(null);
     const pendingPayloadRef = useRef<{ title: string; contentJson: ProseMirrorDoc } | null>(null);
     const versionRef = useRef(1);
@@ -260,18 +255,29 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
         setCopiedLocal(true);
     };
 
+    const handleJumpToHeading = (headingIndex: number) => {
+        const container = editorScrollRef.current;
+        if (!container) return;
+        const headingEls = container.querySelectorAll('.ProseMirror h1, .ProseMirror h2, .ProseMirror h3');
+        const target = headingEls[headingIndex];
+        if (target instanceof HTMLElement) {
+            target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+    };
+
     if (!workspace) {
         return null;
     }
 
     return (
-        <div className="flex h-full min-h-0 w-full">
-            <section className="flex w-[248px] shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-sidebar)]/50">
-                <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-3 py-2.5">
-                    <span className="text-[13px] font-medium text-[var(--text-primary)]">
+        <>
+            {/* 2열: 카테고리 그룹형 문서 패널 */}
+            <section className="flex h-full w-[244px] shrink-0 flex-col rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-sidebar)]">
+                <div className="flex h-12 items-center justify-between border-b border-[var(--border-hairline)] px-4">
+                    <span className="text-[14px] font-medium text-[var(--text-primary)]">
                         {t('pages.documentsTitle')}
                     </span>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-0.5">
                         <button
                             type="button"
                             onClick={() => mdInputRef.current?.click()}
@@ -279,16 +285,16 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                             aria-label={t('docs.importMd')}
                             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
                         >
-                            <Upload size={15} strokeWidth={1.5} />
+                            <Upload size={14} strokeWidth={1.5} />
                         </button>
                         <button
                             type="button"
                             onClick={() => createDocMutation.mutate(null)}
-                            title={t('docs.newDoc')}
-                            aria-label={t('docs.newDoc')}
-                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                            title={t('docs.newCategory')}
+                            aria-label={t('docs.newCategory')}
+                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
                         >
-                            <FilePlus size={15} strokeWidth={1.5} />
+                            <Plus size={16} strokeWidth={1.5} />
                         </button>
                         <input
                             ref={mdInputRef}
@@ -300,7 +306,7 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                     </div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-2">
+                <div className="flex-1 overflow-y-auto px-3 py-4">
                     <DocumentTree
                         items={treeQuery.data ?? []}
                         activeDocId={showTrash ? null : activeDocId}
@@ -315,14 +321,14 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                     />
                 </div>
 
-                <div className="border-t border-[var(--border-hairline)] p-2">
+                <div className="border-t border-[var(--border-hairline)] p-2.5">
                     <button
                         type="button"
                         onClick={() => setShowTrash((v) => !v)}
-                        className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 text-[13px] ${
+                        className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-[8px] px-2.5 text-[13px] ${
                             showTrash
                                 ? 'bg-[var(--bg-raised)] font-medium text-[var(--text-primary)]'
-                                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]'
+                                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-raised)]/60 hover:text-[var(--text-primary)]'
                         }`}
                     >
                         <Trash2 size={15} strokeWidth={1.5} className="text-[var(--text-muted)]" />
@@ -331,10 +337,14 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                 </div>
             </section>
 
-            <section className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+            {/* 3열: 메인 에디터 캔버스 + 우측 플로팅 목차/역링크 카드 */}
+            <section
+                ref={editorScrollRef}
+                className="flex min-w-0 flex-1 flex-col overflow-y-auto rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)]"
+            >
                 {showTrash ? (
-                    <div className="mx-auto w-full max-w-[760px] px-8 py-8">
-                        <h1 className="text-[20px] font-medium text-[var(--text-primary)]">
+                    <div className="mx-auto w-full max-w-[740px] px-10 py-10">
+                        <h1 className="text-[22px] font-medium text-[var(--text-primary)]">
                             {t('docs.trash')}
                         </h1>
                         <div className="mt-4 divide-y divide-[var(--border-hairline)] rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
@@ -386,45 +396,8 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                     </div>
                 ) : activeDocId && docQuery.data ? (
                     <>
-                        <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-6">
-                            <div className="flex items-center gap-3 text-[12px] text-[var(--text-muted)]">
-                                <span className="font-mono-tabular">v{version}</span>
-                                <span>
-                                    {uploadStatus === 'uploading'
-                                        ? t('docs.uploading')
-                                        : uploadStatus === 'error'
-                                          ? t('docs.uploadFailed')
-                                          : saveState === 'saving'
-                                            ? t('docs.saving')
-                                            : saveState === 'unsaved'
-                                              ? t('docs.unsaved')
-                                              : saveState === 'saved'
-                                                ? t('docs.saved')
-                                                : ''}
-                                </span>
-                            </div>
-                            <div className="flex items-center gap-1">
-                                <a
-                                    href={`/api/v1/w/${wsId}/docs/${activeDocId}/export.md`}
-                                    download
-                                    className="flex h-7 items-center gap-1.5 rounded-[6px] px-2 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                                >
-                                    <Download size={14} strokeWidth={1.5} />
-                                    <span>{t('docs.exportMd')}</span>
-                                </a>
-                                <button
-                                    type="button"
-                                    onClick={() => deleteDocMutation.mutate({ id: activeDocId })}
-                                    className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[6px] px-2 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--negative)]"
-                                >
-                                    <Trash2 size={14} strokeWidth={1.5} />
-                                    <span>{t('docs.moveToTrash')}</span>
-                                </button>
-                            </div>
-                        </div>
-
                         {saveState === 'conflict' ? (
-                            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--negative)]/30 bg-[var(--negative)]/10 px-6 py-2.5 text-[13px] text-[var(--text-primary)]">
+                            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--negative)]/30 bg-[var(--negative)]/10 px-8 py-2.5 text-[13px] text-[var(--text-primary)]">
                                 <span>{t('docs.conflictBanner')}</span>
                                 <div className="flex items-center gap-2">
                                     <button
@@ -446,42 +419,86 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                             </div>
                         ) : null}
 
-                        <div className="mx-auto w-full max-w-[760px] px-8 py-8">
-                            <input
-                                type="text"
-                                value={title}
-                                placeholder={t('docs.titlePlaceholder')}
-                                onChange={(e) => {
-                                    const nextTitle = e.target.value;
-                                    setTitle(nextTitle);
-                                    scheduleSave(nextTitle, content);
-                                }}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                                        e.preventDefault();
-                                        editorRef.current?.commands.focus('start');
-                                    }
-                                }}
-                                className="mb-4 w-full bg-transparent text-[32px] font-medium leading-[1.2] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                            />
+                        {/* 조용한 상단 우측 문서 메타 액션 */}
+                        <div className="flex items-center justify-end gap-2 px-6 pt-3.5 text-[12px] text-[var(--text-muted)]">
+                            <span className="font-mono-tabular">v{version}</span>
+                            <span>
+                                {uploadStatus === 'uploading'
+                                    ? t('docs.uploading')
+                                    : uploadStatus === 'error'
+                                      ? t('docs.uploadFailed')
+                                      : saveState === 'saving'
+                                        ? t('docs.saving')
+                                        : saveState === 'unsaved'
+                                          ? t('docs.unsaved')
+                                          : saveState === 'saved'
+                                            ? t('docs.saved')
+                                            : ''}
+                            </span>
+                            <div className="mx-1 h-3.5 w-px bg-[var(--border-hairline)]" />
+                            <a
+                                href={`/api/v1/w/${wsId}/docs/${activeDocId}/export.md`}
+                                download
+                                title={t('docs.exportMd')}
+                                aria-label={t('docs.exportMd')}
+                                className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                            >
+                                <Download size={14} strokeWidth={1.5} />
+                            </a>
+                            <button
+                                type="button"
+                                onClick={() => deleteDocMutation.mutate({ id: activeDocId })}
+                                title={t('docs.moveToTrash')}
+                                aria-label={t('docs.moveToTrash')}
+                                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--negative)]"
+                            >
+                                <Trash2 size={14} strokeWidth={1.5} />
+                            </button>
+                        </div>
 
-                            <BlockEditor
-                                key={docQuery.data.id}
+                        {/* 본문 영역 + 우측 플로팅 목차 카드 */}
+                        <div className="mx-auto flex w-full max-w-[1060px] items-start justify-center gap-10 px-8 pt-6 pb-24">
+                            <div className="min-w-0 flex-1 max-w-[720px] pl-11">
+                                {/* 제목 + 와이어프레임의 깔끔한 전체 폭 구분선 */}
+                                <div className="mb-6 border-b border-[var(--border-hairline)] pb-4">
+                                    <input
+                                        type="text"
+                                        value={title}
+                                        placeholder={t('docs.titlePlaceholder')}
+                                        onChange={(e) => {
+                                            const nextTitle = e.target.value;
+                                            setTitle(nextTitle);
+                                            scheduleSave(nextTitle, content);
+                                        }}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                                                e.preventDefault();
+                                                editorRef.current?.commands.focus('start');
+                                            }
+                                        }}
+                                        className="w-full bg-transparent text-[32px] font-medium leading-[1.2] tracking-[-0.02em] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                                    />
+                                </div>
+
+                                <BlockEditor
+                                    key={docQuery.data.id}
+                                    docId={docQuery.data.id}
+                                    workspaceId={wsId}
+                                    initialContent={docQuery.data.contentJson}
+                                    editorRef={editorRef}
+                                    onUploadStatus={setUploadStatus}
+                                    onChange={(nextDoc) => {
+                                        setContent(nextDoc);
+                                        scheduleSave(title, nextDoc);
+                                    }}
+                                />
+                            </div>
+
+                            <DocumentOutline
+                                workspaceId={wsId}
                                 docId={docQuery.data.id}
-                                workspaceId={wsId}
-                                initialContent={docQuery.data.contentJson}
-                                editorRef={editorRef}
-                                onUploadStatus={setUploadStatus}
-                                onChange={(nextDoc) => {
-                                    setContent(nextDoc);
-                                    scheduleSave(title, nextDoc);
-                                }}
-                            />
-
-                            <BacklinksPanel
-                                workspaceId={wsId}
-                                entityType="doc"
-                                entityId={docQuery.data.id}
+                                content={content}
+                                onJumpToHeading={handleJumpToHeading}
                             />
                         </div>
                     </>
@@ -501,12 +518,12 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                             onClick={() => createDocMutation.mutate(null)}
                             className="mt-5 h-9 cursor-pointer rounded-[8px] bg-[var(--btn-primary-bg)] px-4 text-[13px] font-medium text-[var(--btn-primary-fg)] hover:opacity-90"
                         >
-                            {t('docs.newDoc')}
+                            {t('docs.newCategory')}
                         </button>
                     </div>
                 )}
             </section>
-        </div>
+        </>
     );
 };
 

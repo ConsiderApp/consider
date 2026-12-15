@@ -209,7 +209,7 @@ const IssueDetailPage = ({ workspace }: IssueDetailPageProps) => {
                         className="mt-3 w-full bg-transparent text-[26px] font-medium text-[var(--text-primary)] focus:outline-none"
                     />
 
-                    <div className="mt-4">
+                    <div className="mt-4 pl-10">
                         <BlockEditor
                             key={issue.id}
                             docId={issue.id}

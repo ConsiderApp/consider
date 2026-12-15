@@ -2,15 +2,16 @@
 
 :root,
 [data-theme="dark"] {
-    --bg-sidebar: #0f0f10;
-    --bg-canvas: #141415;
-    --bg-surface: #19191b;
-    --bg-raised: #232325;
+    --bg-shell: #0a0a0b;
+    --bg-sidebar: #111113;
+    --bg-canvas: #161618;
+    --bg-surface: #1b1b1e;
+    --bg-raised: #242428;
     --border-hairline: rgba(237, 237, 237, 0.08);
     --border-strong: rgba(237, 237, 237, 0.16);
     --text-primary: #ededed;
     --text-secondary: #a1a1a6;
-    --text-muted: #85858b;
+    --text-muted: #7e7e86;
     --accent: #3b82f6;
     --accent-fg: #ffffff;
     --positive: #4cc38a;
@@ -21,10 +22,11 @@
 }
 
 [data-theme="light"] {
-    --bg-sidebar: #f4f4f5;
-    --bg-canvas: #fafafa;
-    --bg-surface: #ffffff;
-    --bg-raised: #efeff1;
+    --bg-shell: #ececef;
+    --bg-sidebar: #f6f6f8;
+    --bg-canvas: #ffffff;
+    --bg-surface: #fafafb;
+    --bg-raised: #ededf0;
     --border-hairline: rgba(23, 23, 23, 0.08);
     --border-strong: rgba(23, 23, 23, 0.16);
     --text-primary: #171717;

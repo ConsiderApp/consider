@@ -25,6 +25,7 @@ import {
     ChevronRight,
     Code,
     FileText,
+    GripVertical,
     Heading1,
     Heading2,
     Heading3,
@@ -38,6 +39,7 @@ import {
     Quote,
     SquarePlus,
     Table as TableIcon,
+    Trash2,
     Type
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
@@ -74,6 +76,12 @@ interface MentionState {
     left: number;
 }
 
+interface GutterState {
+    visible: boolean;
+    top: number;
+    blockIndex: number;
+}
+
 interface BlockEditorProps {
     docId: string;
     workspaceId: string;
@@ -94,8 +102,13 @@ const BlockEditor = ({
     enableIssueIntegration = true
 }: BlockEditorProps) => {
     const { t } = useI18n();
+    const containerRef = useRef<HTMLDivElement>(null);
     const isComposingRef = useRef(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const dragBlockIdxRef = useRef<number | null>(null);
+
+    const [gutter, setGutter] = useState<GutterState>({ visible: false, top: 0, blockIndex: 0 });
+    const [blockMenuOpen, setBlockMenuOpen] = useState(false);
 
     const [slash, setSlash] = useState<SlashState>({
         open: false,
@@ -122,7 +135,11 @@ const BlockEditor = ({
     const [inlineIssueOpen, setInlineIssueOpen] = useState(false);
     const [inlineIssueTitle, setInlineIssueTitle] = useState('');
     const [creatingIssue, setCreatingIssue] = useState(false);
-    const [hasTextSelection, setHasTextSelection] = useState(false);
+    const [selectionBar, setSelectionBar] = useState<{ open: boolean; top: number; left: number }>({
+        open: false,
+        top: 0,
+        left: 0
+    });
 
     const uploadImageFile = useCallback(
         async (file: File): Promise<string | null> => {
@@ -150,69 +167,94 @@ const BlockEditor = ({
         [onUploadStatus, workspaceId]
     );
 
-    const detectTriggers = useCallback((ed: Editor) => {
-        if (isComposingRef.current) {
-            return;
-        }
-        const { selection } = ed.state;
-        setHasTextSelection(!selection.empty);
-
-        if (!selection.empty) {
-            setSlash((prev) => (prev.open ? { ...prev, open: false } : prev));
-            setMention((prev) => (prev.open ? { ...prev, open: false } : prev));
-            return;
-        }
-
-        const { $from } = selection;
-        if ($from.parent.type.name === 'codeBlock') {
-            setSlash((prev) => (prev.open ? { ...prev, open: false } : prev));
-            setMention((prev) => (prev.open ? { ...prev, open: false } : prev));
-            return;
-        }
-
-        const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc');
-
-        // 1) 슬래시(/) 커맨드 감지
-        const slashMatch = /(?:^|\s)\/([^\s/]*)$/.exec(textBefore);
-        if (slashMatch) {
-            const query = slashMatch[1] ?? '';
-            const slashFrom = $from.pos - query.length - 1;
-            const coords = ed.view.coordsAtPos($from.pos);
-            setMention((prev) => (prev.open ? { ...prev, open: false } : prev));
-            setSlash({
-                open: true,
-                query,
-                from: slashFrom,
-                to: $from.pos,
-                top: coords.bottom + 6,
-                left: Math.min(coords.left, window.innerWidth - 260)
+    const syncGutterToSelection = useCallback((ed: Editor) => {
+        const wrapper = containerRef.current;
+        if (!wrapper) return;
+        const { $from } = ed.state.selection;
+        if ($from.depth < 1) return;
+        const blockIndex = $from.index(0);
+        const pmRoot = wrapper.querySelector('.ProseMirror');
+        const blockEl = pmRoot?.children[blockIndex];
+        if (blockEl instanceof HTMLElement) {
+            const wRect = wrapper.getBoundingClientRect();
+            const bRect = blockEl.getBoundingClientRect();
+            setGutter({
+                visible: true,
+                top: Math.max(0, bRect.top - wRect.top + 2),
+                blockIndex
             });
-            setSlashIdx(0);
-            return;
         }
-        setSlash((prev) => (prev.open ? { ...prev, open: false } : prev));
-
-        // 2) # (이슈) / @ (문서) 인라인 멘션 감지
-        const mentionMatch = /(?:^|\s)([#@])([^\s#@]*)$/.exec(textBefore);
-        if (mentionMatch?.[1]) {
-            const trigger = mentionMatch[1] as '#' | '@';
-            const query = mentionMatch[2] ?? '';
-            const fromPos = $from.pos - query.length - 1;
-            const coords = ed.view.coordsAtPos($from.pos);
-            setMention({
-                open: true,
-                trigger,
-                query,
-                from: fromPos,
-                to: $from.pos,
-                top: coords.bottom + 6,
-                left: Math.min(coords.left, window.innerWidth - 280)
-            });
-            setMentionIdx(0);
-            return;
-        }
-        setMention((prev) => (prev.open ? { ...prev, open: false } : prev));
     }, []);
+
+    const detectTriggers = useCallback(
+        (ed: Editor) => {
+            if (isComposingRef.current) {
+                return;
+            }
+            const { selection } = ed.state;
+            if (!selection.empty && enableIssueIntegration) {
+                const coords = ed.view.coordsAtPos(selection.from);
+                setSelectionBar({
+                    open: true,
+                    top: Math.max(12, coords.top - 38),
+                    left: Math.min(coords.left, window.innerWidth - 220)
+                });
+                setSlash((prev) => (prev.open ? { ...prev, open: false } : prev));
+                setMention((prev) => (prev.open ? { ...prev, open: false } : prev));
+                return;
+            }
+            setSelectionBar((prev) => (prev.open ? { ...prev, open: false } : prev));
+
+            const { $from } = selection;
+            if ($from.parent.type.name === 'codeBlock') {
+                setSlash((prev) => (prev.open ? { ...prev, open: false } : prev));
+                setMention((prev) => (prev.open ? { ...prev, open: false } : prev));
+                return;
+            }
+
+            const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc');
+
+            const slashMatch = /(?:^|\s)\/([^\s/]*)$/.exec(textBefore);
+            if (slashMatch) {
+                const query = slashMatch[1] ?? '';
+                const slashFrom = $from.pos - query.length - 1;
+                const coords = ed.view.coordsAtPos($from.pos);
+                setMention((prev) => (prev.open ? { ...prev, open: false } : prev));
+                setSlash({
+                    open: true,
+                    query,
+                    from: slashFrom,
+                    to: $from.pos,
+                    top: coords.bottom + 6,
+                    left: Math.min(coords.left, window.innerWidth - 260)
+                });
+                setSlashIdx(0);
+                return;
+            }
+            setSlash((prev) => (prev.open ? { ...prev, open: false } : prev));
+
+            const mentionMatch = /(?:^|\s)([#@])([^\s#@]*)$/.exec(textBefore);
+            if (mentionMatch?.[1]) {
+                const trigger = mentionMatch[1] as '#' | '@';
+                const query = mentionMatch[2] ?? '';
+                const fromPos = $from.pos - query.length - 1;
+                const coords = ed.view.coordsAtPos($from.pos);
+                setMention({
+                    open: true,
+                    trigger,
+                    query,
+                    from: fromPos,
+                    to: $from.pos,
+                    top: coords.bottom + 6,
+                    left: Math.min(coords.left, window.innerWidth - 280)
+                });
+                setMentionIdx(0);
+                return;
+            }
+            setMention((prev) => (prev.open ? { ...prev, open: false } : prev));
+        },
+        [enableIssueIntegration]
+    );
 
     const editor = useEditor(
         {
@@ -245,9 +287,11 @@ const BlockEditor = ({
             onUpdate: ({ editor: ed }) => {
                 onChange(ed.getJSON() as ProseMirrorDoc);
                 detectTriggers(ed);
+                syncGutterToSelection(ed);
             },
             onSelectionUpdate: ({ editor: ed }) => {
                 detectTriggers(ed);
+                syncGutterToSelection(ed);
             },
             editorProps: {
                 handlePaste: (view, event) => {
@@ -308,7 +352,10 @@ const BlockEditor = ({
         if (editorRef) {
             editorRef.current = editor;
         }
-    }, [editor, editorRef]);
+        if (editor) {
+            requestAnimationFrame(() => syncGutterToSelection(editor));
+        }
+    }, [editor, editorRef, syncGutterToSelection]);
 
     // 한글 IME 조합 구간 동안 슬래시·멘션 트리거 차단
     useEffect(() => {
@@ -332,17 +379,13 @@ const BlockEditor = ({
         };
     }, [editor]);
 
-    // #/@ 멘션 후보 조회
     useEffect(() => {
         if (!mention.open || !workspaceId) {
             return;
         }
         const targetType = mention.trigger === '#' ? 'issue' : 'doc';
         const timer = window.setTimeout(() => {
-            const params = new URLSearchParams({
-                q: mention.query,
-                type: targetType
-            });
+            const params = new URLSearchParams({ q: mention.query, type: targetType });
             apiRequest<SearchHitDto[]>(`/api/v1/w/${workspaceId}/search?${params.toString()}`)
                 .then((hits) => {
                     setMentionHits(hits);
@@ -353,8 +396,85 @@ const BlockEditor = ({
         return () => window.clearTimeout(timer);
     }, [mention.open, mention.query, mention.trigger, workspaceId]);
 
-    const blockCommands = useMemo(() => {
-        const list = [
+    const getTopLevelRange = useCallback(
+        (index: number): { start: number; end: number } | null => {
+            if (!editor) return null;
+            const doc = editor.state.doc;
+            if (index < 0 || index >= doc.childCount) return null;
+            let pos = 0;
+            for (let i = 0; i < index; i++) {
+                pos += doc.child(i).nodeSize;
+            }
+            return { start: pos, end: pos + doc.child(index).nodeSize };
+        },
+        [editor]
+    );
+
+    const moveBlockByIndex = useCallback(
+        (fromIdx: number, toIdx: number) => {
+            if (!editor || fromIdx === toIdx) return;
+            const doc = editor.state.doc;
+            if (fromIdx < 0 || fromIdx >= doc.childCount || toIdx < 0 || toIdx >= doc.childCount) {
+                return;
+            }
+            const fromRange = getTopLevelRange(fromIdx);
+            const toRange = getTopLevelRange(toIdx);
+            if (!fromRange || !toRange) return;
+
+            const movingNode = doc.child(fromIdx);
+            const tr = editor.state.tr;
+            if (fromIdx < toIdx) {
+                tr.delete(fromRange.start, fromRange.end);
+                const adjustedInsert = toRange.end - movingNode.nodeSize;
+                tr.insert(adjustedInsert, movingNode);
+            } else {
+                tr.delete(fromRange.start, fromRange.end);
+                tr.insert(toRange.start, movingNode);
+            }
+            editor.view.dispatch(tr.scrollIntoView());
+            setBlockMenuOpen(false);
+        },
+        [editor, getTopLevelRange]
+    );
+
+    const deleteBlockByIndex = useCallback(
+        (index: number) => {
+            if (!editor) return;
+            const range = getTopLevelRange(index);
+            if (!range) return;
+            const tr = editor.state.tr.delete(range.start, range.end);
+            editor.view.dispatch(tr);
+            setBlockMenuOpen(false);
+        },
+        [editor, getTopLevelRange]
+    );
+
+    const handleWrapperMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+        if (blockMenuOpen) return;
+        const wrapper = containerRef.current;
+        if (!wrapper) return;
+        const pmRoot = wrapper.querySelector('.ProseMirror');
+        if (!pmRoot) return;
+
+        const wRect = wrapper.getBoundingClientRect();
+        const children = Array.from(pmRoot.children);
+        for (let i = 0; i < children.length; i++) {
+            const el = children[i];
+            if (!(el instanceof HTMLElement)) continue;
+            const r = el.getBoundingClientRect();
+            if (e.clientY >= r.top - 4 && e.clientY <= r.bottom + 4) {
+                setGutter({
+                    visible: true,
+                    top: Math.max(0, r.top - wRect.top + 2),
+                    blockIndex: i
+                });
+                return;
+            }
+        }
+    };
+
+    const blockCommands = useMemo(
+        () => [
             ...(enableIssueIntegration
                 ? [
                       {
@@ -484,9 +604,9 @@ const BlockEditor = ({
                     fileInputRef.current?.click();
                 }
             }
-        ];
-        return list;
-    }, [enableIssueIntegration, t]);
+        ],
+        [enableIssueIntegration, t]
+    );
 
     const filteredCommands = useMemo(() => {
         const q = slash.query.trim().toLowerCase();
@@ -541,11 +661,16 @@ const BlockEditor = ({
     );
 
     useEffect(() => {
-        if (!slash.open && !mention.open) {
+        if (!slash.open && !mention.open && !blockMenuOpen) {
             return;
         }
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.isComposing) {
+                return;
+            }
+            if (blockMenuOpen && e.key === 'Escape') {
+                e.preventDefault();
+                setBlockMenuOpen(false);
                 return;
             }
             if (slash.open) {
@@ -589,6 +714,7 @@ const BlockEditor = ({
         window.addEventListener('keydown', onKeyDown, true);
         return () => window.removeEventListener('keydown', onKeyDown, true);
     }, [
+        blockMenuOpen,
         filteredCommands.length,
         mention.open,
         mentionHits.length,
@@ -619,7 +745,6 @@ const BlockEditor = ({
         }
     };
 
-    // 선택한 문장 -> 즉시 이슈 생성 후 #CON-N 인라인 멘션으로 치환
     const handleConvertSelectionToIssue = async () => {
         if (!editor) {
             return;
@@ -648,24 +773,29 @@ const BlockEditor = ({
                     label: created.key
                 })
                 .run();
+            setSelectionBar((prev) => ({ ...prev, open: false }));
         } finally {
             setCreatingIssue(false);
         }
     };
 
-    const openManualInsertMenu = () => {
-        if (!editor) {
-            return;
+    const openGutterInsertMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+        if (!editor) return;
+        const range = getTopLevelRange(gutter.blockIndex);
+        if (range) {
+            const targetPos = Math.min(range.end - 1, editor.state.doc.content.size);
+            editor.chain().focus(targetPos).run();
         }
+        const rect = e.currentTarget.getBoundingClientRect();
         const pos = editor.state.selection.from;
-        const coords = editor.view.coordsAtPos(pos);
+        setBlockMenuOpen(false);
         setSlash({
             open: true,
             query: '',
             from: pos,
             to: pos,
-            top: coords.bottom + 6,
-            left: Math.min(coords.left, window.innerWidth - 260)
+            top: rect.bottom + 6,
+            left: Math.min(rect.left, window.innerWidth - 260)
         });
         setSlashIdx(0);
     };
@@ -683,71 +813,123 @@ const BlockEditor = ({
     };
 
     return (
-        <div className="consider-editor relative">
-            <div className="mb-3 flex flex-wrap items-center gap-1 border-b border-[var(--border-hairline)] pb-2">
-                <button
-                    type="button"
-                    onClick={openManualInsertMenu}
-                    title={t('editor.insertBlock')}
-                    className="flex h-7 cursor-pointer items-center gap-1 rounded-[6px] px-2 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+        <div
+            ref={containerRef}
+            onMouseMove={handleWrapperMouseMove}
+            onDragOver={(e) => {
+                if (dragBlockIdxRef.current !== null) {
+                    e.preventDefault();
+                }
+            }}
+            onDrop={(e) => {
+                if (dragBlockIdxRef.current === null) return;
+                e.preventDefault();
+                const fromIdx = dragBlockIdxRef.current;
+                dragBlockIdxRef.current = null;
+                moveBlockByIndex(fromIdx, gutter.blockIndex);
+            }}
+            className="consider-editor relative"
+        >
+            {/* 와이어프레임의 좌측 거터 (+ 블록 삽입 · ⋮⋮ 드래그/메뉴 핸들) */}
+            {gutter.visible ? (
+                <div
+                    style={{ top: gutter.top }}
+                    className="absolute -left-11 z-20 flex items-center gap-0.5 select-none"
                 >
-                    <Plus size={15} strokeWidth={1.5} />
-                    <span>{t('editor.insertBlock')}</span>
-                </button>
-                <div className="mx-1 h-4 w-px bg-[var(--border-hairline)]" />
-                <button
-                    type="button"
-                    onClick={() => editor?.commands.moveCurrentBlock('up')}
-                    title={t('editor.moveBlockUp')}
-                    aria-label={t('editor.moveBlockUp')}
-                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                >
-                    <ArrowUp size={15} strokeWidth={1.5} />
-                </button>
-                <button
-                    type="button"
-                    onClick={() => editor?.commands.moveCurrentBlock('down')}
-                    title={t('editor.moveBlockDown')}
-                    aria-label={t('editor.moveBlockDown')}
-                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                >
-                    <ArrowDown size={15} strokeWidth={1.5} />
-                </button>
-                <div className="mx-1 h-4 w-px bg-[var(--border-hairline)]" />
-                <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    title={t('editor.blocks.image')}
-                    aria-label={t('editor.blocks.image')}
-                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                >
-                    <ImageIcon size={15} strokeWidth={1.5} />
-                </button>
-                {enableIssueIntegration && hasTextSelection ? (
-                    <>
-                        <div className="mx-1 h-4 w-px bg-[var(--border-hairline)]" />
-                        <button
-                            type="button"
-                            disabled={creatingIssue}
-                            onMouseDown={(e) => {
-                                e.preventDefault();
-                                void handleConvertSelectionToIssue();
-                            }}
-                            className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg-raised)] px-2 text-[12px] text-[var(--text-primary)] hover:border-[var(--accent)]"
+                    <button
+                        type="button"
+                        onClick={openGutterInsertMenu}
+                        title={t('editor.insertBlock')}
+                        aria-label={t('editor.insertBlock')}
+                        className="flex h-6 w-5 cursor-pointer items-center justify-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                    >
+                        <Plus size={14} strokeWidth={1.5} />
+                    </button>
+                    <button
+                        type="button"
+                        draggable
+                        onDragStart={() => {
+                            dragBlockIdxRef.current = gutter.blockIndex;
+                            setBlockMenuOpen(false);
+                        }}
+                        onDragEnd={() => {
+                            dragBlockIdxRef.current = null;
+                        }}
+                        onClick={() => setBlockMenuOpen((o) => !o)}
+                        title={t('editor.blockMenu')}
+                        aria-label={t('editor.blockMenu')}
+                        className="flex h-6 w-4 cursor-grab items-center justify-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)] active:cursor-grabbing"
+                    >
+                        <GripVertical size={14} strokeWidth={1.5} />
+                    </button>
+
+                    {blockMenuOpen ? (
+                        <div
+                            role="menu"
+                            className="absolute top-7 left-0 z-40 w-[184px] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1"
                         >
-                            <SquarePlus size={14} strokeWidth={1.5} className="text-[var(--accent)]" />
-                            <span>{t('editor.convertSelectionToIssue')}</span>
-                        </button>
-                    </>
-                ) : null}
-                <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif"
-                    onChange={handleFilePicked}
-                    className="hidden"
-                />
-            </div>
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    moveBlockByIndex(gutter.blockIndex, gutter.blockIndex - 1)
+                                }
+                                className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                            >
+                                <ArrowUp size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                                {t('editor.moveBlockUp')}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    moveBlockByIndex(gutter.blockIndex, gutter.blockIndex + 1)
+                                }
+                                className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                            >
+                                <ArrowDown size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                                {t('editor.moveBlockDown')}
+                            </button>
+                            <div className="my-1 h-px bg-[var(--border-hairline)]" />
+                            <button
+                                type="button"
+                                onClick={() => deleteBlockByIndex(gutter.blockIndex)}
+                                className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[12px] text-[var(--negative)] hover:bg-[var(--bg-raised)]"
+                            >
+                                <Trash2 size={14} strokeWidth={1.5} />
+                                {t('editor.deleteBlock')}
+                            </button>
+                        </div>
+                    ) : null}
+                </div>
+            ) : null}
+
+            <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                onChange={handleFilePicked}
+                className="hidden"
+            />
+
+            {/* 텍스트 드래그 선택 시 플로팅 이슈 전환 버튼 */}
+            {selectionBar.open ? (
+                <div
+                    style={{ top: selectionBar.top, left: selectionBar.left }}
+                    className="fixed z-40"
+                >
+                    <button
+                        type="button"
+                        disabled={creatingIssue}
+                        onMouseDown={(e) => {
+                            e.preventDefault();
+                            void handleConvertSelectionToIssue();
+                        }}
+                        className="flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-primary)] hover:border-[var(--accent)]"
+                    >
+                        <SquarePlus size={14} strokeWidth={1.5} className="text-[var(--accent)]" />
+                        <span>{t('editor.convertSelectionToIssue')}</span>
+                    </button>
+                </div>
+            ) : null}
 
             {inlineIssueOpen ? (
                 <form

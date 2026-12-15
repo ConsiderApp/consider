@@ -41,8 +41,6 @@ const AppShell = ({
         theme,
         toggleTheme,
         sidebarOpen,
-        sidebarWidth,
-        setSidebarWidth,
         toggleSidebar,
         paletteOpen,
         setPaletteOpen,
@@ -74,43 +72,24 @@ const AppShell = ({
 
     const unreadCount = inboxQuery.data?.unreadCount ?? 0;
 
-    const navItems = [
-        { to: '/inbox', label: t('nav.inbox'), icon: Inbox, shortcut: 'G N', badge: unreadCount },
-        { to: '/issues', label: t('nav.issues'), icon: CheckSquare, shortcut: 'G I', badge: 0 },
+    // 와이어프레임 순서: 문서 -> 이슈 -> 수신함 (설정은 하단 고정)
+    const primaryNav = [
         { to: '/documents', label: t('nav.documents'), icon: FileText, shortcut: 'G D', badge: 0 },
-        { to: '/settings', label: t('nav.settings'), icon: Settings, shortcut: 'G S', badge: 0 }
+        { to: '/issues', label: t('nav.issues'), icon: CheckSquare, shortcut: 'G I', badge: 0 },
+        { to: '/inbox', label: t('nav.inbox'), icon: Inbox, shortcut: 'G N', badge: unreadCount }
     ];
 
-    const currentSection =
-        navItems.find((item) => location.pathname.startsWith(item.to))?.label ??
-        t('common.appName');
-
-    const startResize = (e: React.MouseEvent) => {
-        e.preventDefault();
-        const startX = e.clientX;
-        const startW = sidebarWidth;
-        const onMove = (ev: MouseEvent) => setSidebarWidth(startW + (ev.clientX - startX));
-        const onUp = () => {
-            window.removeEventListener('mousemove', onMove);
-            window.removeEventListener('mouseup', onUp);
-        };
-        window.addEventListener('mousemove', onMove);
-        window.addEventListener('mouseup', onUp);
-    };
+    // 문서 페이지는 자체 2-패널(카테고리 패널 + 에디터 패널)을 렌더링하므로 셸 래퍼 생략
+    const isDocumentsRoute = location.pathname.startsWith('/documents');
 
     return (
-        <div className="flex h-full w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+        <div className="flex h-full w-full gap-2 overflow-hidden bg-[var(--bg-shell)] p-2 text-[var(--text-primary)]">
             {sidebarOpen ? (
-                <aside
-                    style={{ width: sidebarWidth }}
-                    className="relative flex h-full shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-sidebar)] select-none"
-                >
-                    <div className="flex h-12 items-center justify-between border-b border-[var(--border-hairline)] px-4">
+                <aside className="flex h-full w-[196px] shrink-0 flex-col rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-sidebar)] p-2.5 select-none">
+                    {/* 로고 & 워크스페이스 */}
+                    <div className="flex h-9 items-center justify-between px-1.5">
                         <div className="flex min-w-0 items-center gap-2">
-                            <ConsiderMark size={18} className="text-[var(--text-primary)]" />
-                            <span className="font-mono-tabular inline-flex h-5 items-center rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
-                                {activeWorkspace?.issuePrefix ?? 'CON'}
-                            </span>
+                            <ConsiderMark size={20} className="text-[var(--text-primary)]" />
                             {workspaces.length > 1 ? (
                                 <select
                                     aria-label={t('nav.workspace')}
@@ -125,8 +104,8 @@ const AppShell = ({
                                     ))}
                                 </select>
                             ) : (
-                                <span className="truncate text-[14px] font-medium text-[var(--text-primary)]">
-                                    {activeWorkspace?.name ?? t('common.appName')}
+                                <span className="truncate text-[14px] font-medium tracking-[-0.01em] text-[var(--text-primary)]">
+                                    {t('common.appName')}
                                 </span>
                             )}
                         </div>
@@ -136,36 +115,36 @@ const AppShell = ({
                             aria-label={t('nav.toggleSidebar')}
                             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
                         >
-                            <PanelLeft size={16} strokeWidth={1.5} />
+                            <PanelLeft size={15} strokeWidth={1.5} />
                         </button>
                     </div>
 
-                    <div className="px-3 pt-3">
-                        <button
-                            type="button"
-                            onClick={() => setPaletteOpen(true)}
-                            className="flex h-8 w-full cursor-pointer items-center justify-between rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[13px] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-secondary)]"
-                        >
-                            <span className="flex items-center gap-2">
-                                <Search size={16} strokeWidth={1.5} />
-                                {t('common.search')}
-                            </span>
-                            <span className="keycap">⌘K</span>
-                        </button>
-                    </div>
+                    {/* 전체 검색 */}
+                    <button
+                        type="button"
+                        onClick={() => setPaletteOpen(true)}
+                        className="mt-2.5 flex h-8 w-full cursor-pointer items-center justify-between rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-secondary)]"
+                    >
+                        <span className="flex items-center gap-2 truncate">
+                            <Search size={14} strokeWidth={1.5} className="shrink-0" />
+                            <span className="truncate">{t('common.globalSearch')}</span>
+                        </span>
+                        <span className="keycap shrink-0">⌘K</span>
+                    </button>
 
-                    <nav className="mt-4 flex flex-1 flex-col gap-0.5 px-3" aria-label="Main">
-                        {navItems.map((item) => {
+                    {/* 문서 / 이슈 / 수신함 */}
+                    <nav className="mt-3 flex flex-1 flex-col gap-1" aria-label="Primary">
+                        {primaryNav.map((item) => {
                             const Icon = item.icon;
                             return (
                                 <NavLink
                                     key={item.to}
                                     to={item.to}
                                     className={({ isActive }) =>
-                                        `group flex h-8 items-center justify-between rounded-[8px] px-2.5 text-[13px] ${
+                                        `group flex h-9 items-center justify-between rounded-[8px] border px-2.5 text-[13px] ${
                                             isActive
-                                                ? 'bg-[var(--bg-raised)] font-medium text-[var(--text-primary)]'
-                                                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]'
+                                                ? 'border-[var(--border-hairline)] bg-[var(--bg-raised)] font-medium text-[var(--text-primary)]'
+                                                : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-raised)]/60 hover:text-[var(--text-primary)]'
                                         }`
                                     }
                                 >
@@ -175,107 +154,106 @@ const AppShell = ({
                                             strokeWidth={1.5}
                                             className="text-[var(--text-muted)]"
                                         />
-                                        {item.label}
+                                        <span>{item.label}</span>
                                     </span>
-                                    <span className="flex items-center gap-1.5">
-                                        {item.badge > 0 ? (
-                                            <span className="font-mono-tabular text-[11px] font-medium text-[var(--accent)]">
-                                                {item.badge}
-                                            </span>
-                                        ) : null}
+                                    {item.badge > 0 ? (
+                                        <span className="font-mono-tabular text-[11px] font-medium text-[var(--accent)]">
+                                            {item.badge}
+                                        </span>
+                                    ) : (
                                         <span className="keycap opacity-0 group-hover:opacity-100">
                                             {item.shortcut}
                                         </span>
-                                    </span>
+                                    )}
                                 </NavLink>
                             );
                         })}
                     </nav>
 
-                    <div className="border-t border-[var(--border-hairline)] p-3">
-                        <div className="mb-2 flex items-center justify-between px-1">
-                            <div className="min-w-0">
-                                <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">
-                                    {user.name}
-                                </div>
-                                <div className="truncate text-[12px] text-[var(--text-muted)]">
-                                    {user.email}
-                                </div>
+                    {/* 하단 고정: 설정 & 유틸리티 */}
+                    <div className="mt-2 flex flex-col gap-1.5 border-t border-[var(--border-hairline)] pt-2.5">
+                        <NavLink
+                            to="/settings"
+                            className={({ isActive }) =>
+                                `flex h-9 items-center justify-between rounded-[8px] border px-2.5 text-[13px] ${
+                                    isActive
+                                        ? 'border-[var(--border-hairline)] bg-[var(--bg-raised)] font-medium text-[var(--text-primary)]'
+                                        : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-raised)]/60 hover:text-[var(--text-primary)]'
+                                }`
+                            }
+                        >
+                            <span className="flex items-center gap-2.5">
+                                <Settings
+                                    size={16}
+                                    strokeWidth={1.5}
+                                    className="text-[var(--text-muted)]"
+                                />
+                                <span>{t('nav.settings')}</span>
+                            </span>
+                            <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                                {activeWorkspace?.issuePrefix ?? 'CON'}
+                            </span>
+                        </NavLink>
+
+                        <div className="flex items-center justify-between px-1">
+                            <span
+                                title={user.email}
+                                className="max-w-[78px] truncate text-[12px] text-[var(--text-muted)]"
+                            >
+                                {user.name}
+                            </span>
+                            <div className="flex items-center gap-0.5">
+                                <button
+                                    type="button"
+                                    onClick={toggleTheme}
+                                    aria-label={
+                                        theme === 'dark'
+                                            ? t('common.lightMode')
+                                            : t('common.darkMode')
+                                    }
+                                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                                >
+                                    {theme === 'dark' ? (
+                                        <Sun size={14} strokeWidth={1.5} />
+                                    ) : (
+                                        <Moon size={14} strokeWidth={1.5} />
+                                    )}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setLocale(locale === 'en' ? 'ko' : 'en')}
+                                    aria-label={t('common.language')}
+                                    className="flex h-7 cursor-pointer items-center gap-1 rounded-[6px] px-1.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                                >
+                                    <Globe size={13} strokeWidth={1.5} />
+                                    <span className="font-mono-tabular uppercase">{locale}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={onSignOut}
+                                    aria-label={t('common.signOut')}
+                                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--negative)]"
+                                >
+                                    <LogOut size={14} strokeWidth={1.5} />
+                                </button>
                             </div>
                         </div>
-                        <div className="flex items-center gap-1">
-                            <button
-                                type="button"
-                                onClick={toggleTheme}
-                                aria-label={
-                                    theme === 'dark' ? t('common.lightMode') : t('common.darkMode')
-                                }
-                                className="flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[6px] text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                            >
-                                {theme === 'dark' ? (
-                                    <Sun size={16} strokeWidth={1.5} />
-                                ) : (
-                                    <Moon size={16} strokeWidth={1.5} />
-                                )}
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setLocale(locale === 'en' ? 'ko' : 'en')}
-                                aria-label={t('common.language')}
-                                className="flex h-8 flex-1 cursor-pointer items-center justify-center gap-1 rounded-[6px] text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                            >
-                                <Globe size={16} strokeWidth={1.5} />
-                                <span className="font-mono-tabular uppercase">{locale}</span>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={onSignOut}
-                                aria-label={t('common.signOut')}
-                                className="flex h-8 flex-1 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--negative)]"
-                            >
-                                <LogOut size={16} strokeWidth={1.5} />
-                            </button>
-                        </div>
                     </div>
-
-                    <div
-                        onMouseDown={startResize}
-                        role="separator"
-                        aria-orientation="vertical"
-                        className="absolute top-0 right-0 h-full w-1 cursor-col-resize hover:bg-[var(--accent)]"
-                    />
                 </aside>
-            ) : null}
+            ) : (
+                <button
+                    type="button"
+                    onClick={toggleSidebar}
+                    aria-label={t('nav.toggleSidebar')}
+                    className="fixed top-4 left-4 z-30 flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-sidebar)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                >
+                    <PanelLeft size={16} strokeWidth={1.5} />
+                </button>
+            )}
 
-            <div className="flex min-w-0 flex-1 flex-col">
-                <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-4">
-                    <div className="flex items-center gap-2">
-                        {!sidebarOpen ? (
-                            <button
-                                type="button"
-                                onClick={toggleSidebar}
-                                aria-label={t('nav.toggleSidebar')}
-                                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                            >
-                                <PanelLeft size={16} strokeWidth={1.5} />
-                            </button>
-                        ) : null}
-                        <span className="text-[14px] font-medium text-[var(--text-primary)]">
-                            {currentSection}
-                        </span>
-                    </div>
-                    <button
-                        type="button"
-                        onClick={() => setPaletteOpen(true)}
-                        className="flex h-7 cursor-pointer items-center gap-2 rounded-[6px] px-2 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                    >
-                        <span>{t('common.search')}</span>
-                        <span className="keycap">⌘K</span>
-                    </button>
-                </header>
-
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
                 {user.mustChangePassword ? (
-                    <div className="flex items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6 py-2.5 text-[13px] text-[var(--text-secondary)]">
+                    <div className="flex items-center justify-between rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2 text-[13px] text-[var(--text-secondary)]">
                         <span>{t('auth.mustChangeBanner')}</span>
                         <Link
                             to="/settings"
@@ -286,7 +264,13 @@ const AppShell = ({
                     </div>
                 ) : null}
 
-                <main className="min-h-0 flex-1 overflow-y-auto">{children}</main>
+                {isDocumentsRoute ? (
+                    <main className="flex min-h-0 flex-1 gap-2 overflow-hidden">{children}</main>
+                ) : (
+                    <main className="min-h-0 flex-1 overflow-y-auto rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+                        {children}
+                    </main>
+                )}
             </div>
 
             <CommandPalette
