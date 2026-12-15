@@ -492,6 +492,89 @@ documentRoutes.delete('/:id', async (c) => {
     return c.json({ data: { deletedIds: ids, permanent: false } });
 });
 
+documentRoutes.post('/:id/duplicate', async (c) => {
+    const workspaceId = c.req.param('ws')!;
+    const docId = c.req.param('id');
+    const user = c.get('user');
+
+    const [source] = await db
+        .select()
+        .from(documents)
+        .where(
+            and(
+                eq(documents.id, docId),
+                eq(documents.workspaceId, workspaceId),
+                isNull(documents.deletedAt)
+            )
+        )
+        .limit(1);
+
+    if (!source) {
+        throw new AppError(404, ERROR_CODES.NOT_FOUND);
+    }
+
+    const siblings = await db
+        .select({ position: documents.position })
+        .from(documents)
+        .where(
+            and(
+                eq(documents.workspaceId, workspaceId),
+                source.parentId
+                    ? eq(documents.parentId, source.parentId)
+                    : isNull(documents.parentId),
+                isNull(documents.deletedAt)
+            )
+        )
+        .orderBy(desc(documents.position))
+        .limit(1);
+
+    const nextPosition = (siblings[0]?.position ?? 0) + 1000;
+    const copyTitle = `${source.title.trim() || 'Untitled'} (Copy)`.slice(0, 200);
+    const contentJson = source.contentJson as ProseMirrorDoc;
+
+    const duplicated = await db.transaction(async (tx) => {
+        const [inserted] = await tx
+            .insert(documents)
+            .values({
+                workspaceId,
+                parentId: source.parentId,
+                title: copyTitle,
+                icon: source.icon,
+                contentJson,
+                searchText: extractPlainText(contentJson),
+                position: nextPosition,
+                version: 1,
+                createdBy: user.id,
+                updatedBy: user.id
+            })
+            .returning();
+
+        await syncEntityLinks(tx, workspaceId, 'doc', inserted!.id, contentJson);
+        return inserted!;
+    });
+
+    return c.json(
+        {
+            data: {
+                id: duplicated.id,
+                workspaceId: duplicated.workspaceId,
+                parentId: duplicated.parentId,
+                title: duplicated.title,
+                icon: duplicated.icon,
+                contentJson: duplicated.contentJson,
+                position: duplicated.position,
+                version: duplicated.version,
+                deletedAt: null,
+                createdBy: duplicated.createdBy,
+                updatedBy: duplicated.updatedBy,
+                createdAt: duplicated.createdAt.toISOString(),
+                updatedAt: duplicated.updatedAt.toISOString()
+            }
+        },
+        201
+    );
+});
+
 documentRoutes.post('/:id/restore', async (c) => {
     const workspaceId = c.req.param('ws')!;
     const docId = c.req.param('id');
@@ -510,9 +593,12 @@ documentRoutes.post('/:id/restore', async (c) => {
         throw new AppError(404, ERROR_CODES.NOT_FOUND);
     }
 
-    // 부모가 휴지통에 있거나 삭제되었다면 루트(parentId = null)로 승격해 복원
+    // 부모가 휴지통에 있거나 삭제되었다면 기존 활성 카테고리 하위로 복원 (없으면 루트)
     const parent = target.parentId ? allWs.find((d) => d.id === target.parentId) : null;
-    const promoteToRoot = Boolean(target.parentId && (!parent || parent.deletedAt !== null));
+    const needsReparent = Boolean(target.parentId && (!parent || parent.deletedAt !== null));
+    const fallbackCategory = needsReparent
+        ? allWs.find((d) => d.parentId === null && d.deletedAt === null)
+        : null;
 
     const trashedRows = allWs.filter((d) => d.deletedAt !== null);
     const restoreIds = collectSubtreeIds(trashedRows, docId);
@@ -523,10 +609,10 @@ documentRoutes.post('/:id/restore', async (c) => {
             .set({ deletedAt: null, deletedBy: null })
             .where(and(eq(documents.workspaceId, workspaceId), inArray(documents.id, restoreIds)));
 
-        if (promoteToRoot) {
+        if (needsReparent) {
             await tx
                 .update(documents)
-                .set({ parentId: null })
+                .set({ parentId: fallbackCategory?.id ?? null })
                 .where(and(eq(documents.id, docId), eq(documents.workspaceId, workspaceId)));
         }
     });
@@ -534,7 +620,7 @@ documentRoutes.post('/:id/restore', async (c) => {
     return c.json({
         data: {
             restoredIds: restoreIds,
-            promotedToRoot: promoteToRoot
+            promotedToRoot: needsReparent && !fallbackCategory
         }
     });
 });

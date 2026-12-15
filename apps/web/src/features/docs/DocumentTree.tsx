@@ -1,26 +1,58 @@
 import type { DocumentTreeItemDto } from '@consider/shared';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, FileText, Plus } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import {
+    AppWindow,
+    ChevronDown,
+    ChevronRight,
+    Copy,
+    ExternalLink,
+    FileText,
+    MoreHorizontal,
+    Pencil,
+    Plus,
+    Trash2
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/index.js';
+
+interface MenuState {
+    doc: DocumentTreeItemDto;
+    isCategory: boolean;
+    top: number;
+    left: number;
+}
 
 interface DocumentTreeProps {
     items: DocumentTreeItemDto[];
     activeDocId: string | null;
+    autoRenameId: string | null;
+    onAutoRenameHandled: () => void;
     onSelect: (id: string) => void;
-    onCreateChild: (parentId: string | null) => void;
+    onCreateChild: (parentId: string) => void;
+    onRename: (doc: DocumentTreeItemDto, nextTitle: string) => void;
+    onDuplicate: (docId: string) => void;
+    onDelete: (docId: string) => void;
     onMove: (docId: string, parentId: string | null, position: number) => void;
 }
 
 const DocumentTree = ({
     items,
     activeDocId,
+    autoRenameId,
+    onAutoRenameHandled,
     onSelect,
     onCreateChild,
+    onRename,
+    onDuplicate,
+    onDelete,
     onMove
 }: DocumentTreeProps) => {
     const { t } = useI18n();
     const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
     const [draggingId, setDraggingId] = useState<string | null>(null);
+    const [menu, setMenu] = useState<MenuState | null>(null);
+    const [renamingId, setRenamingId] = useState<string | null>(null);
+    const [renameDraft, setRenameDraft] = useState('');
+    const renameInputRef = useRef<HTMLInputElement>(null);
 
     const childrenByParent = useMemo(() => {
         const map = new Map<string | null, DocumentTreeItemDto[]>();
@@ -36,6 +68,40 @@ const DocumentTree = ({
         return map;
     }, [items]);
 
+    // 새 카테고리 생성 직후 바로 이름을 입력할 수 있도록 인라인 편집 포커스
+    useEffect(() => {
+        if (!autoRenameId) return;
+        const target = items.find((i) => i.id === autoRenameId);
+        if (target) {
+            setRenamingId(target.id);
+            setRenameDraft(target.title);
+            onAutoRenameHandled();
+        }
+    }, [autoRenameId, items, onAutoRenameHandled]);
+
+    useEffect(() => {
+        if (renamingId) {
+            requestAnimationFrame(() => {
+                renameInputRef.current?.focus();
+                renameInputRef.current?.select();
+            });
+        }
+    }, [renamingId]);
+
+    useEffect(() => {
+        if (!menu) return;
+        const close = () => setMenu(null);
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setMenu(null);
+        };
+        window.addEventListener('mousedown', close);
+        window.addEventListener('keydown', onKey);
+        return () => {
+            window.removeEventListener('mousedown', close);
+            window.removeEventListener('keydown', onKey);
+        };
+    }, [menu]);
+
     const toggleCollapse = (id: string) => {
         setCollapsed((prev) => {
             const next = new Set(prev);
@@ -48,44 +114,61 @@ const DocumentTree = ({
         });
     };
 
-    const reorderSibling = (
-        siblings: DocumentTreeItemDto[],
-        index: number,
-        direction: 'up' | 'down'
-    ) => {
-        const current = siblings[index];
-        if (!current) {
-            return;
-        }
-        if (direction === 'up' && index > 0) {
-            const prev = siblings[index - 1]!;
-            const beforePrev = siblings[index - 2];
-            const nextPos = beforePrev
-                ? (beforePrev.position + prev.position) / 2
-                : prev.position - 500;
-            onMove(current.id, current.parentId, nextPos);
-        } else if (direction === 'down' && index < siblings.length - 1) {
-            const next = siblings[index + 1]!;
-            const afterNext = siblings[index + 2];
-            const nextPos = afterNext
-                ? (next.position + afterNext.position) / 2
-                : next.position + 500;
-            onMove(current.id, current.parentId, nextPos);
+    const startRename = (doc: DocumentTreeItemDto) => {
+        setMenu(null);
+        setRenamingId(doc.id);
+        setRenameDraft(doc.title);
+    };
+
+    const commitRename = (doc: DocumentTreeItemDto) => {
+        const trimmed = renameDraft.trim();
+        setRenamingId(null);
+        if (trimmed !== doc.title) {
+            onRename(doc, trimmed);
         }
     };
 
-    // depth >= 1 문서 행 렌더링 (카테고리 하위 카드형 리스트)
+    const openKebabMenu = (
+        e: React.MouseEvent<HTMLButtonElement>,
+        doc: DocumentTreeItemDto,
+        isCategory: boolean
+    ) => {
+        e.stopPropagation();
+        const rect = e.currentTarget.getBoundingClientRect();
+        const menuHeight = isCategory ? 88 : 196;
+        const top = Math.min(rect.bottom + 4, window.innerHeight - menuHeight - 12);
+        const left = Math.min(rect.left, window.innerWidth - 208);
+        setMenu({ doc, isCategory, top, left });
+    };
+
+    const openInNewTab = (docId: string) => {
+        window.open(`/documents/${docId}`, '_blank', 'noopener,noreferrer');
+        setMenu(null);
+    };
+
+    const openInNewWindow = (docId: string) => {
+        window.open(
+            `/documents/${docId}`,
+            '_blank',
+            'noopener,noreferrer,width=1200,height=820'
+        );
+        setMenu(null);
+    };
+
+    // depth >= 1 실제 문서 페이지 행 렌더링
     const renderDocRows = (parentId: string, depth: number) => {
         const siblings = childrenByParent.get(parentId) ?? [];
-        return siblings.map((doc, index) => {
+        return siblings.map((doc) => {
             const kids = childrenByParent.get(doc.id) ?? [];
             const isCollapsed = collapsed.has(doc.id);
             const isActive = doc.id === activeDocId;
+            const isMenuOpen = menu?.doc.id === doc.id;
+            const isRenaming = renamingId === doc.id;
 
             return (
                 <div key={doc.id}>
                     <div
-                        draggable
+                        draggable={!isRenaming}
                         onDragStart={(e) => {
                             setDraggingId(doc.id);
                             e.dataTransfer.setData('text/plain', doc.id);
@@ -106,7 +189,7 @@ const DocumentTree = ({
                             onMove(sourceId, doc.id, (lastChild?.position ?? 0) + 1000);
                         }}
                         style={{ paddingLeft: `${8 + (depth - 1) * 14}px` }}
-                        className={`group flex h-8 items-center gap-1.5 rounded-[8px] border pr-1.5 text-[13px] ${
+                        className={`group flex h-8 items-center gap-1.5 rounded-[8px] border pr-1 text-[13px] ${
                             isActive
                                 ? 'border-[var(--border-hairline)] bg-[var(--bg-raised)] font-medium text-[var(--text-primary)]'
                                 : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-raised)]/60 hover:text-[var(--text-primary)]'
@@ -133,47 +216,61 @@ const DocumentTree = ({
                             />
                         )}
 
-                        <button
-                            type="button"
-                            onClick={() => onSelect(doc.id)}
-                            className="min-w-0 flex-1 cursor-pointer truncate text-left"
-                        >
-                            {doc.title.trim() || t('docs.untitled')}
-                        </button>
-
-                        <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
-                            {index > 0 ? (
-                                <button
-                                    type="button"
-                                    onClick={() => reorderSibling(siblings, index, 'up')}
-                                    title={t('docs.moveUp')}
-                                    aria-label={t('docs.moveUp')}
-                                    className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
-                                >
-                                    <ArrowUp size={12} strokeWidth={1.5} />
-                                </button>
-                            ) : null}
-                            {index < siblings.length - 1 ? (
-                                <button
-                                    type="button"
-                                    onClick={() => reorderSibling(siblings, index, 'down')}
-                                    title={t('docs.moveDown')}
-                                    aria-label={t('docs.moveDown')}
-                                    className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
-                                >
-                                    <ArrowDown size={12} strokeWidth={1.5} />
-                                </button>
-                            ) : null}
+                        {isRenaming ? (
+                            <input
+                                ref={renameInputRef}
+                                type="text"
+                                value={renameDraft}
+                                onChange={(e) => setRenameDraft(e.target.value)}
+                                onBlur={() => commitRename(doc)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                                        e.preventDefault();
+                                        commitRename(doc);
+                                    } else if (e.key === 'Escape') {
+                                        setRenamingId(null);
+                                    }
+                                }}
+                                className="h-6 min-w-0 flex-1 rounded-[4px] border border-[var(--accent)] bg-[var(--bg-canvas)] px-1.5 text-[12px] text-[var(--text-primary)] focus:outline-none"
+                            />
+                        ) : (
                             <button
                                 type="button"
-                                onClick={() => onCreateChild(doc.id)}
-                                title={t('docs.newSubDoc')}
-                                aria-label={t('docs.newSubDoc')}
-                                className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                                onClick={() => onSelect(doc.id)}
+                                className="min-w-0 flex-1 cursor-pointer truncate text-left"
                             >
-                                <Plus size={13} strokeWidth={1.5} />
+                                {doc.title.trim() || t('docs.untitled')}
                             </button>
-                        </div>
+                        )}
+
+                        {!isRenaming ? (
+                            <div
+                                className={`flex shrink-0 items-center gap-0.5 ${
+                                    isMenuOpen
+                                        ? 'opacity-100'
+                                        : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'
+                                }`}
+                            >
+                                <button
+                                    type="button"
+                                    onClick={() => onCreateChild(doc.id)}
+                                    title={t('docs.newSubDoc')}
+                                    aria-label={t('docs.newSubDoc')}
+                                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                                >
+                                    <Plus size={13} strokeWidth={1.5} />
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={(e) => openKebabMenu(e, doc, false)}
+                                    title={t('docs.moreActions')}
+                                    aria-label={t('docs.moreActions')}
+                                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                                >
+                                    <MoreHorizontal size={14} strokeWidth={1.5} />
+                                </button>
+                            </div>
+                        ) : null}
                     </div>
 
                     {!isCollapsed && kids.length > 0 ? renderDocRows(doc.id, depth + 1) : null}
@@ -182,39 +279,21 @@ const DocumentTree = ({
         });
     };
 
-    // 최상위(parentId === null) 문서를 와이어프레임의 '카테고리 + 구분선 + 하위 문서' 섹션으로 표시
+    // 최상위(parentId === null)는 문서를 묶는 순수 카테고리 구분 섹션으로만 동작
     const categories = childrenByParent.get(null) ?? [];
 
     return (
-        <div
-            className="flex flex-col gap-5"
-            onDragOver={(e) => {
-                if (draggingId) {
-                    e.preventDefault();
-                }
-            }}
-            onDrop={(e) => {
-                if (e.target !== e.currentTarget) {
-                    return;
-                }
-                const sourceId = e.dataTransfer.getData('text/plain') || draggingId;
-                setDraggingId(null);
-                if (!sourceId) {
-                    return;
-                }
-                const lastRoot = categories[categories.length - 1];
-                onMove(sourceId, null, (lastRoot?.position ?? 0) + 1000);
-            }}
-        >
+        <div className="flex flex-col gap-5">
             {categories.length === 0 ? (
                 <div className="px-2 py-4 text-[12px] text-[var(--text-muted)]">
                     {t('docs.emptyTree')}
                 </div>
             ) : (
-                categories.map((cat, idx) => {
+                categories.map((cat) => {
                     const children = childrenByParent.get(cat.id) ?? [];
                     const isCollapsed = collapsed.has(cat.id);
-                    const isActive = cat.id === activeDocId;
+                    const isRenaming = renamingId === cat.id;
+                    const isMenuOpen = menu?.doc.id === cat.id;
 
                     return (
                         <div
@@ -237,91 +316,177 @@ const DocumentTree = ({
                             }}
                             className="flex flex-col"
                         >
-                            {/* 카테고리 헤더 + 하단 구분선 + 우측 + 버튼 */}
-                            <div
-                                draggable
-                                onDragStart={(e) => {
-                                    setDraggingId(cat.id);
-                                    e.dataTransfer.setData('text/plain', cat.id);
-                                }}
-                                className={`group flex h-7 items-center justify-between gap-1 border-b border-[var(--border-hairline)] pb-1.5 ${
-                                    isActive
-                                        ? 'text-[var(--text-primary)]'
-                                        : 'text-[var(--text-secondary)]'
-                                }`}
-                            >
-                                <div className="flex min-w-0 flex-1 items-center gap-1">
-                                    {children.length > 0 ? (
-                                        <button
-                                            type="button"
-                                            onClick={() => toggleCollapse(cat.id)}
-                                            aria-label="Toggle category"
-                                            className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)]"
-                                        >
-                                            {isCollapsed ? (
-                                                <ChevronRight size={13} strokeWidth={1.5} />
-                                            ) : (
-                                                <ChevronDown size={13} strokeWidth={1.5} />
-                                            )}
-                                        </button>
-                                    ) : null}
+                            {/* 카테고리 헤더 (클릭 시 접기/펼치기, 문서로 열리지 않음) */}
+                            <div className="group flex h-7 items-center justify-between gap-1 border-b border-[var(--border-hairline)] pb-1.5">
+                                {isRenaming ? (
+                                    <input
+                                        ref={renameInputRef}
+                                        type="text"
+                                        value={renameDraft}
+                                        onChange={(e) => setRenameDraft(e.target.value)}
+                                        onBlur={() => commitRename(cat)}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                                                e.preventDefault();
+                                                commitRename(cat);
+                                            } else if (e.key === 'Escape') {
+                                                setRenamingId(null);
+                                            }
+                                        }}
+                                        className="h-6 min-w-0 flex-1 rounded-[4px] border border-[var(--accent)] bg-[var(--bg-canvas)] px-1.5 text-[12px] font-medium text-[var(--text-primary)] focus:outline-none"
+                                    />
+                                ) : (
                                     <button
                                         type="button"
-                                        onClick={() => onSelect(cat.id)}
-                                        className={`min-w-0 flex-1 cursor-pointer truncate text-left text-[12px] font-medium hover:text-[var(--text-primary)] ${
-                                            isActive
-                                                ? 'text-[var(--text-primary)]'
-                                                : 'text-[var(--text-secondary)]'
-                                        }`}
+                                        onClick={() => toggleCollapse(cat.id)}
+                                        onDoubleClick={() => startRename(cat)}
+                                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 text-left text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                                     >
-                                        {cat.title.trim() || t('docs.categoryUntitled')}
+                                        {isCollapsed ? (
+                                            <ChevronRight
+                                                size={13}
+                                                strokeWidth={1.5}
+                                                className="shrink-0 text-[var(--text-muted)]"
+                                            />
+                                        ) : (
+                                            <ChevronDown
+                                                size={13}
+                                                strokeWidth={1.5}
+                                                className="shrink-0 text-[var(--text-muted)]"
+                                            />
+                                        )}
+                                        <span className="truncate">
+                                            {cat.title.trim() || t('docs.categoryUntitled')}
+                                        </span>
                                     </button>
-                                </div>
+                                )}
 
-                                <div className="flex shrink-0 items-center gap-0.5">
-                                    {idx > 0 ? (
+                                {!isRenaming ? (
+                                    <div className="flex shrink-0 items-center gap-0.5">
                                         <button
                                             type="button"
-                                            onClick={() => reorderSibling(categories, idx, 'up')}
-                                            title={t('docs.moveUp')}
-                                            aria-label={t('docs.moveUp')}
-                                            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] opacity-0 hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)] group-focus-within:opacity-100 group-hover:opacity-100"
+                                            onClick={() => {
+                                                setCollapsed((prev) => {
+                                                    const next = new Set(prev);
+                                                    next.delete(cat.id);
+                                                    return next;
+                                                });
+                                                onCreateChild(cat.id);
+                                            }}
+                                            title={t('docs.newSubDoc')}
+                                            aria-label={t('docs.newSubDoc')}
+                                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
                                         >
-                                            <ArrowUp size={12} strokeWidth={1.5} />
+                                            <Plus size={14} strokeWidth={1.5} />
                                         </button>
-                                    ) : null}
-                                    {idx < categories.length - 1 ? (
                                         <button
                                             type="button"
-                                            onClick={() => reorderSibling(categories, idx, 'down')}
-                                            title={t('docs.moveDown')}
-                                            aria-label={t('docs.moveDown')}
-                                            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] opacity-0 hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)] group-focus-within:opacity-100 group-hover:opacity-100"
+                                            onClick={(e) => openKebabMenu(e, cat, true)}
+                                            title={t('docs.moreActions')}
+                                            aria-label={t('docs.moreActions')}
+                                            className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)] ${
+                                                isMenuOpen
+                                                    ? 'opacity-100'
+                                                    : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'
+                                            }`}
                                         >
-                                            <ArrowDown size={12} strokeWidth={1.5} />
+                                            <MoreHorizontal size={14} strokeWidth={1.5} />
                                         </button>
-                                    ) : null}
-                                    <button
-                                        type="button"
-                                        onClick={() => onCreateChild(cat.id)}
-                                        title={t('docs.newSubDoc')}
-                                        aria-label={t('docs.newSubDoc')}
-                                        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                                    >
-                                        <Plus size={14} strokeWidth={1.5} />
-                                    </button>
-                                </div>
+                                    </div>
+                                ) : null}
                             </div>
 
-                            {!isCollapsed && children.length > 0 ? (
+                            {!isCollapsed ? (
                                 <div className="mt-1.5 flex flex-col gap-0.5">
-                                    {renderDocRows(cat.id, 1)}
+                                    {children.length === 0 ? (
+                                        <div className="px-2 py-1.5 text-[11px] text-[var(--text-muted)]">
+                                            {t('docs.categoryEmpty')}
+                                        </div>
+                                    ) : (
+                                        renderDocRows(cat.id, 1)
+                                    )}
                                 </div>
                             ) : null}
                         </div>
                     );
                 })
             )}
+
+            {/* 스크롤 컨테이너에 잘리지 않는 fixed 가로 케밥(⋯) 컨텍스트 메뉴 */}
+            {menu ? (
+                <div
+                    role="menu"
+                    style={{ top: menu.top, left: menu.left }}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    className="fixed z-50 w-[196px] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1"
+                >
+                    {!menu.isCategory ? (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                onDuplicate(menu.doc.id);
+                                setMenu(null);
+                            }}
+                            className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2.5 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                        >
+                            <Copy size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                            {t('docs.duplicate')}
+                        </button>
+                    ) : null}
+
+                    <button
+                        type="button"
+                        onClick={() => startRename(menu.doc)}
+                        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2.5 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                    >
+                        <Pencil size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                        {t('docs.rename')}
+                    </button>
+
+                    {!menu.isCategory ? (
+                        <>
+                            <div className="my-1 h-px bg-[var(--border-hairline)]" />
+                            <button
+                                type="button"
+                                onClick={() => openInNewTab(menu.doc.id)}
+                                className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2.5 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                            >
+                                <ExternalLink
+                                    size={14}
+                                    strokeWidth={1.5}
+                                    className="text-[var(--text-muted)]"
+                                />
+                                {t('docs.openInNewTab')}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => openInNewWindow(menu.doc.id)}
+                                className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2.5 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                            >
+                                <AppWindow
+                                    size={14}
+                                    strokeWidth={1.5}
+                                    className="text-[var(--text-muted)]"
+                                />
+                                {t('docs.openInNewWindow')}
+                            </button>
+                        </>
+                    ) : null}
+
+                    <div className="my-1 h-px bg-[var(--border-hairline)]" />
+                    <button
+                        type="button"
+                        onClick={() => {
+                            onDelete(menu.doc.id);
+                            setMenu(null);
+                        }}
+                        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2.5 text-left text-[12px] text-[var(--negative)] hover:bg-[var(--bg-raised)]"
+                    >
+                        <Trash2 size={14} strokeWidth={1.5} />
+                        {t('docs.moveToTrash')}
+                    </button>
+                </div>
+            ) : null}
         </div>
     );
 };

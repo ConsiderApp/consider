@@ -194,10 +194,25 @@ async function seed(): Promise<void> {
             ]
         };
 
+        const [productCategory] = await tx
+            .insert(documents)
+            .values({
+                workspaceId: ws!.id,
+                parentId: null,
+                title: 'Product Specs',
+                contentJson: { type: 'doc', content: [{ type: 'paragraph' }] },
+                searchText: '',
+                position: 1000,
+                createdBy: owner!.id,
+                updatedBy: owner!.id
+            })
+            .returning();
+
         const [specDoc] = await tx
             .insert(documents)
             .values({
                 workspaceId: ws!.id,
+                parentId: productCategory!.id,
                 title: 'Welcome to Consider',
                 contentJson: specContent,
                 searchText: extractPlainText(specContent),

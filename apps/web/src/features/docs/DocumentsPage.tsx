@@ -8,8 +8,19 @@ import {
 } from '@consider/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Editor } from '@tiptap/react';
-import { Copy, Download, FileText, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+    ArrowLeft,
+    ArrowRight,
+    ChevronRight,
+    Copy,
+    Download,
+    FileText,
+    Plus,
+    RotateCcw,
+    Trash2,
+    Upload
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import BlockEditor from '../../components/editor/BlockEditor.js';
 import PanelResizeHandle from '../../components/ui/PanelResizeHandle.js';
@@ -32,6 +43,7 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
 
     const wsId = workspace?.id ?? '';
     const [showTrash, setShowTrash] = useState(false);
+    const [autoRenameId, setAutoRenameId] = useState<string | null>(null);
     const [title, setTitle] = useState('');
     const [content, setContent] = useState<ProseMirrorDoc>({
         type: 'doc',
@@ -43,6 +55,13 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
     );
     const [uploadStatus, setUploadStatus] = useState<'idle' | 'uploading' | 'error'>('idle');
     const [copiedLocal, setCopiedLocal] = useState(false);
+
+    // 문서 페이지 방문 히스토리 (상단 네비게이터 바 이전/다음 이동용)
+    const [docHistory, setDocHistory] = useState<{ stack: string[]; index: number }>({
+        stack: [],
+        index: -1
+    });
+    const navigatingHistoryRef = useRef(false);
 
     const saveTimerRef = useRef<number | null>(null);
     const editorRef = useRef<Editor | null>(null);
@@ -63,19 +82,51 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
         enabled: Boolean(wsId) && showTrash
     });
 
-    const activeDocId = docId ?? treeQuery.data?.[0]?.id ?? null;
+    const treeItems = useMemo(() => treeQuery.data ?? [], [treeQuery.data]);
+    const treeById = useMemo(
+        () => new Map(treeItems.map((item) => [item.id, item])),
+        [treeItems]
+    );
+
+    // 카테고리는 parentId === null인 구분용 섹션이고, 실제 문서 페이지는 parentId !== null
+    const firstDocPage = useMemo(
+        () => treeItems.find((item) => item.parentId !== null) ?? null,
+        [treeItems]
+    );
+
+    const requestedItem = docId ? treeById.get(docId) : undefined;
+    const isRequestedCategory = requestedItem?.parentId === null;
+    const activeDocId =
+        docId && !isRequestedCategory ? docId : (firstDocPage?.id ?? null);
+
+    // URL에 docId가 없거나 카테고리 ID로 들어온 경우 첫 실제 문서 페이지로 이동
+    useEffect(() => {
+        if ((!docId || isRequestedCategory) && firstDocPage) {
+            navigate(`/documents/${firstDocPage.id}`, { replace: true });
+        }
+    }, [docId, firstDocPage, isRequestedCategory, navigate]);
+
+    // 문서 페이지 이동 히스토리 기록
+    useEffect(() => {
+        if (!activeDocId) return;
+        if (navigatingHistoryRef.current) {
+            navigatingHistoryRef.current = false;
+            return;
+        }
+        setDocHistory((prev) => {
+            if (prev.stack[prev.index] === activeDocId) {
+                return prev;
+            }
+            const nextStack = [...prev.stack.slice(0, prev.index + 1), activeDocId];
+            return { stack: nextStack, index: nextStack.length - 1 };
+        });
+    }, [activeDocId]);
 
     const docQuery = useQuery({
         queryKey: ['doc-detail', wsId, activeDocId],
         queryFn: () => apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs/${activeDocId}`),
         enabled: Boolean(wsId && activeDocId)
     });
-
-    useEffect(() => {
-        if (!docId && treeQuery.data && treeQuery.data.length > 0) {
-            navigate(`/documents/${treeQuery.data[0]!.id}`, { replace: true });
-        }
-    }, [docId, navigate, treeQuery.data]);
 
     useEffect(() => {
         if (docQuery.data && docQuery.data.id === activeDocId) {
@@ -96,6 +147,45 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
             }
         };
     }, []);
+
+    // 상단 네비게이터 바용 계층 브레드크럼 ([카테고리, ...상위문서, 현재문서])
+    const breadcrumbs = useMemo(() => {
+        if (!activeDocId) return [];
+        const chain: DocumentTreeItemDto[] = [];
+        const visited = new Set<string>();
+        let cur = treeById.get(activeDocId);
+        while (cur && !visited.has(cur.id)) {
+            visited.add(cur.id);
+            chain.unshift(cur);
+            cur = cur.parentId ? treeById.get(cur.parentId) : undefined;
+        }
+        return chain;
+    }, [activeDocId, treeById]);
+
+    const canGoBack = docHistory.index > 0;
+    const canGoForward = docHistory.index >= 0 && docHistory.index < docHistory.stack.length - 1;
+
+    const handleNavBack = () => {
+        if (!canGoBack) return;
+        const nextIdx = docHistory.index - 1;
+        const targetId = docHistory.stack[nextIdx];
+        if (!targetId) return;
+        navigatingHistoryRef.current = true;
+        setDocHistory((prev) => ({ ...prev, index: nextIdx }));
+        setShowTrash(false);
+        navigate(`/documents/${targetId}`);
+    };
+
+    const handleNavForward = () => {
+        if (!canGoForward) return;
+        const nextIdx = docHistory.index + 1;
+        const targetId = docHistory.stack[nextIdx];
+        if (!targetId) return;
+        navigatingHistoryRef.current = true;
+        setDocHistory((prev) => ({ ...prev, index: nextIdx }));
+        setShowTrash(false);
+        navigate(`/documents/${targetId}`);
+    };
 
     const flushSave = useCallback(
         async (targetDocId: string) => {
@@ -160,16 +250,76 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
         [activeDocId, flushSave, saveState]
     );
 
-    const createDocMutation = useMutation({
-        mutationFn: (parentId: string | null) =>
-            apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs`, {
+    const createCategoryMutation = useMutation({
+        mutationFn: () => {
+            const categoryCount = treeItems.filter((i) => i.parentId === null).length;
+            return apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs`, {
                 method: 'POST',
-                body: JSON.stringify({ parentId, title: '' })
-            }),
+                body: JSON.stringify({
+                    parentId: null,
+                    title: `${t('docs.newCategory')} ${categoryCount + 1}`
+                })
+            });
+        },
+        onSuccess: (created) => {
+            queryClient.invalidateQueries({ queryKey: ['docs-tree', wsId] });
+            setAutoRenameId(created.id);
+        }
+    });
+
+    const createPageMutation = useMutation({
+        mutationFn: async (parentId: string | null) => {
+            let targetParentId = parentId;
+            if (!targetParentId) {
+                const existingCat = treeItems.find((i) => i.parentId === null);
+                if (existingCat) {
+                    targetParentId = existingCat.id;
+                } else {
+                    const newCat = await apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs`, {
+                        method: 'POST',
+                        body: JSON.stringify({ parentId: null, title: `${t('docs.newCategory')} 1` })
+                    });
+                    targetParentId = newCat.id;
+                }
+            }
+            return apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs`, {
+                method: 'POST',
+                body: JSON.stringify({ parentId: targetParentId, title: '' })
+            });
+        },
         onSuccess: (created) => {
             queryClient.invalidateQueries({ queryKey: ['docs-tree', wsId] });
             setShowTrash(false);
             navigate(`/documents/${created.id}`);
+        }
+    });
+
+    const renameDocMutation = useMutation({
+        mutationFn: (vars: { doc: DocumentTreeItemDto; nextTitle: string }) =>
+            apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs/${vars.doc.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ version: vars.doc.version, title: vars.nextTitle })
+            }),
+        onSuccess: (updated) => {
+            queryClient.invalidateQueries({ queryKey: ['docs-tree', wsId] });
+            queryClient.setQueryData<DocumentDetailDto>(['doc-detail', wsId, updated.id], updated);
+            if (updated.id === activeDocId) {
+                setTitle(updated.title);
+                setVersion(updated.version);
+                versionRef.current = updated.version;
+            }
+        }
+    });
+
+    const duplicateDocMutation = useMutation({
+        mutationFn: (id: string) =>
+            apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs/${id}/duplicate`, {
+                method: 'POST'
+            }),
+        onSuccess: (duplicated) => {
+            queryClient.invalidateQueries({ queryKey: ['docs-tree', wsId] });
+            setShowTrash(false);
+            navigate(`/documents/${duplicated.id}`);
         }
     });
 
@@ -186,14 +336,20 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
 
     const deleteDocMutation = useMutation({
         mutationFn: (vars: { id: string; permanent?: boolean }) =>
-            apiRequest(
+            apiRequest<{ deletedIds: string[]; permanent: boolean }>(
                 `/api/v1/w/${wsId}/docs/${vars.id}${vars.permanent ? '?permanent=true' : ''}`,
                 { method: 'DELETE' }
             ),
-        onSuccess: (_data, vars) => {
+        onSuccess: (res) => {
             queryClient.invalidateQueries({ queryKey: ['docs-tree', wsId] });
             queryClient.invalidateQueries({ queryKey: ['docs-trash', wsId] });
-            if (vars.id === activeDocId) {
+            const removed = new Set(res.deletedIds);
+            setDocHistory((prev) => {
+                const kept = prev.stack.filter((id) => !removed.has(id));
+                const nextIndex = Math.min(prev.index, kept.length - 1);
+                return { stack: kept, index: nextIndex };
+            });
+            if (activeDocId && removed.has(activeDocId)) {
                 navigate('/documents', { replace: true });
             }
         }
@@ -211,11 +367,20 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
     });
 
     const importMdMutation = useMutation({
-        mutationFn: (vars: { title: string; markdown: string }) =>
-            apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs/import-markdown`, {
+        mutationFn: async (vars: { title: string; markdown: string }) => {
+            let parentId = treeItems.find((i) => i.parentId === null)?.id ?? null;
+            if (!parentId) {
+                const newCat = await apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs`, {
+                    method: 'POST',
+                    body: JSON.stringify({ parentId: null, title: `${t('docs.newCategory')} 1` })
+                });
+                parentId = newCat.id;
+            }
+            return apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs/import-markdown`, {
                 method: 'POST',
-                body: JSON.stringify(vars)
-            }),
+                body: JSON.stringify({ ...vars, parentId })
+            });
+        },
         onSuccess: (created) => {
             queryClient.invalidateQueries({ queryKey: ['docs-tree', wsId] });
             setShowTrash(false);
@@ -261,7 +426,9 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
     const handleJumpToHeading = (headingIndex: number) => {
         const container = editorScrollRef.current;
         if (!container) return;
-        const headingEls = container.querySelectorAll('.ProseMirror h1, .ProseMirror h2, .ProseMirror h3');
+        const headingEls = container.querySelectorAll(
+            '.ProseMirror h1, .ProseMirror h2, .ProseMirror h3'
+        );
         const target = headingEls[headingIndex];
         if (target instanceof HTMLElement) {
             target.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -295,7 +462,7 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                         </button>
                         <button
                             type="button"
-                            onClick={() => createDocMutation.mutate(null)}
+                            onClick={() => createCategoryMutation.mutate()}
                             title={t('docs.newCategory')}
                             aria-label={t('docs.newCategory')}
                             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
@@ -314,13 +481,20 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
 
                 <div className="flex-1 overflow-y-auto px-3 py-4">
                     <DocumentTree
-                        items={treeQuery.data ?? []}
+                        items={treeItems}
                         activeDocId={showTrash ? null : activeDocId}
+                        autoRenameId={autoRenameId}
+                        onAutoRenameHandled={() => setAutoRenameId(null)}
                         onSelect={(id) => {
                             setShowTrash(false);
                             navigate(`/documents/${id}`);
                         }}
-                        onCreateChild={(parentId) => createDocMutation.mutate(parentId)}
+                        onCreateChild={(parentId) => createPageMutation.mutate(parentId)}
+                        onRename={(doc, nextTitle) =>
+                            renameDocMutation.mutate({ doc, nextTitle })
+                        }
+                        onDuplicate={(id) => duplicateDocMutation.mutate(id)}
+                        onDelete={(id) => deleteDocMutation.mutate({ id })}
                         onMove={(id, parentId, position) =>
                             moveDocMutation.mutate({ docId: id, parentId, position })
                         }
@@ -350,67 +524,180 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                 label="Resize documents panel"
             />
 
-            {/* 3열: 메인 에디터 캔버스 + 우측 플로팅 목차/역링크 카드 */}
-            <section
-                ref={editorScrollRef}
-                className="flex min-w-0 flex-1 flex-col overflow-y-auto rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)]"
-            >
+            {/* 3열: 상단 네비게이터 바 + 메인 에디터 캔버스 + 우측 플로팅 목차 카드 */}
+            <section className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
                 {showTrash ? (
-                    <div className="mx-auto w-full max-w-[740px] px-10 py-10">
-                        <h1 className="text-[22px] font-medium text-[var(--text-primary)]">
-                            {t('docs.trash')}
-                        </h1>
-                        <div className="mt-4 divide-y divide-[var(--border-hairline)] rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                            {(trashQuery.data ?? []).length === 0 ? (
-                                <div className="px-4 py-8 text-center text-[13px] text-[var(--text-muted)]">
-                                    {t('docs.trashEmpty')}
-                                </div>
-                            ) : (
-                                (trashQuery.data ?? []).map((item) => (
-                                    <div
-                                        key={item.id}
-                                        className="flex items-center justify-between gap-4 px-4 py-3"
-                                    >
-                                        <div className="min-w-0">
-                                            <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">
-                                                {item.title.trim() || t('docs.untitled')}
-                                            </div>
-                                            <div className="text-[12px] text-[var(--text-muted)]">
-                                                {formatDate(item.deletedAt)}
-                                            </div>
-                                        </div>
-                                        <div className="flex items-center gap-1.5">
-                                            <button
-                                                type="button"
-                                                onClick={() => restoreDocMutation.mutate(item.id)}
-                                                className="flex h-7 cursor-pointer items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-                                            >
-                                                <RotateCcw size={13} strokeWidth={1.5} />
-                                                {t('docs.restore')}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() =>
-                                                    deleteDocMutation.mutate({
-                                                        id: item.id,
-                                                        permanent: true
-                                                    })
-                                                }
-                                                className="flex h-7 cursor-pointer items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] px-2.5 text-[12px] text-[var(--negative)] hover:bg-[var(--bg-raised)]"
-                                            >
-                                                <Trash2 size={13} strokeWidth={1.5} />
-                                                {t('docs.deleteForever')}
-                                            </button>
-                                        </div>
+                    <div className="flex-1 overflow-y-auto">
+                        <div className="mx-auto w-full max-w-[740px] px-10 py-10">
+                            <h1 className="text-[22px] font-medium text-[var(--text-primary)]">
+                                {t('docs.trash')}
+                            </h1>
+                            <div className="mt-4 divide-y divide-[var(--border-hairline)] rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                                {(trashQuery.data ?? []).length === 0 ? (
+                                    <div className="px-4 py-8 text-center text-[13px] text-[var(--text-muted)]">
+                                        {t('docs.trashEmpty')}
                                     </div>
-                                ))
-                            )}
+                                ) : (
+                                    (trashQuery.data ?? []).map((item) => (
+                                        <div
+                                            key={item.id}
+                                            className="flex items-center justify-between gap-4 px-4 py-3"
+                                        >
+                                            <div className="min-w-0">
+                                                <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                                                    {item.title.trim() || t('docs.untitled')}
+                                                </div>
+                                                <div className="text-[12px] text-[var(--text-muted)]">
+                                                    {formatDate(item.deletedAt)}
+                                                </div>
+                                            </div>
+                                            <div className="flex items-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => restoreDocMutation.mutate(item.id)}
+                                                    className="flex h-7 cursor-pointer items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                                                >
+                                                    <RotateCcw size={13} strokeWidth={1.5} />
+                                                    {t('docs.restore')}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        deleteDocMutation.mutate({
+                                                            id: item.id,
+                                                            permanent: true
+                                                        })
+                                                    }
+                                                    className="flex h-7 cursor-pointer items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] px-2.5 text-[12px] text-[var(--negative)] hover:bg-[var(--bg-raised)]"
+                                                >
+                                                    <Trash2 size={13} strokeWidth={1.5} />
+                                                    {t('docs.deleteForever')}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
                         </div>
                     </div>
                 ) : activeDocId && docQuery.data ? (
                     <>
+                        {/* 상단 네비게이터 바: 이전/다음 문서 이동 + 계층 브레드크럼 + 저장 상태 */}
+                        <div className="flex h-11 shrink-0 items-center justify-between gap-4 border-b border-[var(--border-hairline)] px-4">
+                            <div className="flex min-w-0 items-center gap-1">
+                                <button
+                                    type="button"
+                                    disabled={!canGoBack}
+                                    onClick={handleNavBack}
+                                    title={t('docs.navBack')}
+                                    aria-label={t('docs.navBack')}
+                                    className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-30"
+                                >
+                                    <ArrowLeft size={15} strokeWidth={1.5} />
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={!canGoForward}
+                                    onClick={handleNavForward}
+                                    title={t('docs.navForward')}
+                                    aria-label={t('docs.navForward')}
+                                    className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)] disabled:cursor-default disabled:opacity-30"
+                                >
+                                    <ArrowRight size={15} strokeWidth={1.5} />
+                                </button>
+
+                                <div className="mx-1.5 h-3.5 w-px shrink-0 bg-[var(--border-hairline)]" />
+
+                                <nav
+                                    aria-label="Breadcrumb"
+                                    className="flex min-w-0 items-center gap-1 text-[12px]"
+                                >
+                                    {breadcrumbs.map((crumb, idx) => {
+                                        const isLast = idx === breadcrumbs.length - 1;
+                                        const isCat = crumb.parentId === null;
+                                        const label = isLast
+                                            ? title.trim() || t('docs.untitled')
+                                            : crumb.title.trim() ||
+                                              (isCat
+                                                  ? t('docs.categoryUntitled')
+                                                  : t('docs.untitled'));
+
+                                        return (
+                                            <span
+                                                key={crumb.id}
+                                                className="flex min-w-0 items-center gap-1"
+                                            >
+                                                {idx > 0 ? (
+                                                    <ChevronRight
+                                                        size={13}
+                                                        strokeWidth={1.5}
+                                                        className="shrink-0 text-[var(--text-muted)]"
+                                                    />
+                                                ) : null}
+                                                {isLast ? (
+                                                    <span className="truncate font-medium text-[var(--text-primary)]">
+                                                        {label}
+                                                    </span>
+                                                ) : isCat ? (
+                                                    <span className="truncate text-[var(--text-muted)]">
+                                                        {label}
+                                                    </span>
+                                                ) : (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            navigate(`/documents/${crumb.id}`)
+                                                        }
+                                                        className="cursor-pointer truncate rounded-[5px] px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                                                    >
+                                                        {label}
+                                                    </button>
+                                                )}
+                                            </span>
+                                        );
+                                    })}
+                                </nav>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-2 text-[12px] text-[var(--text-muted)]">
+                                <span className="font-mono-tabular">v{version}</span>
+                                <span>
+                                    {uploadStatus === 'uploading'
+                                        ? t('docs.uploading')
+                                        : uploadStatus === 'error'
+                                          ? t('docs.uploadFailed')
+                                          : saveState === 'saving'
+                                            ? t('docs.saving')
+                                            : saveState === 'unsaved'
+                                              ? t('docs.unsaved')
+                                              : saveState === 'saved'
+                                                ? t('docs.saved')
+                                                : ''}
+                                </span>
+                                <div className="mx-0.5 h-3.5 w-px bg-[var(--border-hairline)]" />
+                                <a
+                                    href={`/api/v1/w/${wsId}/docs/${activeDocId}/export.md`}
+                                    download
+                                    title={t('docs.exportMd')}
+                                    aria-label={t('docs.exportMd')}
+                                    className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                                >
+                                    <Download size={14} strokeWidth={1.5} />
+                                </a>
+                                <button
+                                    type="button"
+                                    onClick={() => deleteDocMutation.mutate({ id: activeDocId })}
+                                    title={t('docs.moveToTrash')}
+                                    aria-label={t('docs.moveToTrash')}
+                                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--negative)]"
+                                >
+                                    <Trash2 size={14} strokeWidth={1.5} />
+                                </button>
+                            </div>
+                        </div>
+
                         {saveState === 'conflict' ? (
-                            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--negative)]/30 bg-[var(--negative)]/10 px-8 py-2.5 text-[13px] text-[var(--text-primary)]">
+                            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--negative)]/30 bg-[var(--negative)]/10 px-6 py-2.5 text-[13px] text-[var(--text-primary)]">
                                 <span>{t('docs.conflictBanner')}</span>
                                 <div className="flex items-center gap-2">
                                     <button
@@ -432,87 +719,51 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                             </div>
                         ) : null}
 
-                        {/* 조용한 상단 우측 문서 메타 액션 */}
-                        <div className="flex items-center justify-end gap-2 px-6 pt-3.5 text-[12px] text-[var(--text-muted)]">
-                            <span className="font-mono-tabular">v{version}</span>
-                            <span>
-                                {uploadStatus === 'uploading'
-                                    ? t('docs.uploading')
-                                    : uploadStatus === 'error'
-                                      ? t('docs.uploadFailed')
-                                      : saveState === 'saving'
-                                        ? t('docs.saving')
-                                        : saveState === 'unsaved'
-                                          ? t('docs.unsaved')
-                                          : saveState === 'saved'
-                                            ? t('docs.saved')
-                                            : ''}
-                            </span>
-                            <div className="mx-1 h-3.5 w-px bg-[var(--border-hairline)]" />
-                            <a
-                                href={`/api/v1/w/${wsId}/docs/${activeDocId}/export.md`}
-                                download
-                                title={t('docs.exportMd')}
-                                aria-label={t('docs.exportMd')}
-                                className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                            >
-                                <Download size={14} strokeWidth={1.5} />
-                            </a>
-                            <button
-                                type="button"
-                                onClick={() => deleteDocMutation.mutate({ id: activeDocId })}
-                                title={t('docs.moveToTrash')}
-                                aria-label={t('docs.moveToTrash')}
-                                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--negative)]"
-                            >
-                                <Trash2 size={14} strokeWidth={1.5} />
-                            </button>
-                        </div>
-
                         {/* 본문 영역 + 우측 플로팅 목차 카드 */}
-                        <div className="mx-auto flex w-full max-w-[1060px] items-start justify-center gap-10 px-8 pt-6 pb-24">
-                            <div className="min-w-0 flex-1 max-w-[720px] pl-11">
-                                {/* 제목 + 와이어프레임의 깔끔한 전체 폭 구분선 */}
-                                <div className="mb-6 border-b border-[var(--border-hairline)] pb-4">
-                                    <input
-                                        type="text"
-                                        value={title}
-                                        placeholder={t('docs.titlePlaceholder')}
-                                        onChange={(e) => {
-                                            const nextTitle = e.target.value;
-                                            setTitle(nextTitle);
-                                            scheduleSave(nextTitle, content);
+                        <div ref={editorScrollRef} className="min-h-0 flex-1 overflow-y-auto">
+                            <div className="mx-auto flex w-full max-w-[1060px] items-start justify-center gap-10 px-8 pt-8 pb-24">
+                                <div className="min-w-0 max-w-[720px] flex-1 pl-11">
+                                    <div className="mb-6 border-b border-[var(--border-hairline)] pb-4">
+                                        <input
+                                            type="text"
+                                            value={title}
+                                            placeholder={t('docs.titlePlaceholder')}
+                                            onChange={(e) => {
+                                                const nextTitle = e.target.value;
+                                                setTitle(nextTitle);
+                                                scheduleSave(nextTitle, content);
+                                            }}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                                                    e.preventDefault();
+                                                    editorRef.current?.commands.focus('start');
+                                                }
+                                            }}
+                                            className="w-full bg-transparent text-[32px] font-medium leading-[1.2] tracking-[-0.02em] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                                        />
+                                    </div>
+
+                                    <BlockEditor
+                                        key={docQuery.data.id}
+                                        docId={docQuery.data.id}
+                                        workspaceId={wsId}
+                                        initialContent={docQuery.data.contentJson}
+                                        editorRef={editorRef}
+                                        onUploadStatus={setUploadStatus}
+                                        onChange={(nextDoc) => {
+                                            setContent(nextDoc);
+                                            scheduleSave(title, nextDoc);
                                         }}
-                                        onKeyDown={(e) => {
-                                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                                                e.preventDefault();
-                                                editorRef.current?.commands.focus('start');
-                                            }
-                                        }}
-                                        className="w-full bg-transparent text-[32px] font-medium leading-[1.2] tracking-[-0.02em] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                                     />
                                 </div>
 
-                                <BlockEditor
-                                    key={docQuery.data.id}
-                                    docId={docQuery.data.id}
+                                <DocumentOutline
                                     workspaceId={wsId}
-                                    initialContent={docQuery.data.contentJson}
-                                    editorRef={editorRef}
-                                    onUploadStatus={setUploadStatus}
-                                    onChange={(nextDoc) => {
-                                        setContent(nextDoc);
-                                        scheduleSave(title, nextDoc);
-                                    }}
+                                    docId={docQuery.data.id}
+                                    content={content}
+                                    onJumpToHeading={handleJumpToHeading}
                                 />
                             </div>
-
-                            <DocumentOutline
-                                workspaceId={wsId}
-                                docId={docQuery.data.id}
-                                content={content}
-                                onJumpToHeading={handleJumpToHeading}
-                            />
                         </div>
                     </>
                 ) : (
@@ -528,10 +779,10 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                         </p>
                         <button
                             type="button"
-                            onClick={() => createDocMutation.mutate(null)}
+                            onClick={() => createPageMutation.mutate(null)}
                             className="mt-5 h-9 cursor-pointer rounded-[8px] bg-[var(--btn-primary-bg)] px-4 text-[13px] font-medium text-[var(--btn-primary-fg)] hover:opacity-90"
                         >
-                            {t('docs.newCategory')}
+                            {t('docs.newDoc')}
                         </button>
                     </div>
                 )}
