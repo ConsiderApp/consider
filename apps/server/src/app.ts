@@ -1,0 +1,51 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { Hono } from 'hono';
+import { config } from './config.js';
+import { sqlClient } from './db/client.js';
+import { csrfProtection } from './middleware/csrf.js';
+import { handleAppError } from './middleware/error-handler.js';
+import { authRoutes } from './routes/auth.js';
+import { setupRoutes } from './routes/setup.js';
+import { workspaceRoutes } from './routes/workspaces.js';
+
+export function createApp(): Hono {
+    const app = new Hono();
+
+    app.onError(handleAppError);
+
+    app.get('/api/health', async (c) => {
+        await sqlClient`SELECT 1`;
+        return c.json({ status: 'ok' });
+    });
+
+    // 개발 환경 Vite 프록시/직접 접속 오리진 허용 포함
+    const allowedOrigins = new Set<string>([config.appOrigin]);
+    if (!config.isProd) {
+        allowedOrigins.add('http://localhost:5173');
+        allowedOrigins.add('http://127.0.0.1:5173');
+        allowedOrigins.add('http://127.0.0.1:3000');
+    }
+
+    app.use('/api/v1/*', csrfProtection(allowedOrigins));
+
+    app.route('/api/v1/setup', setupRoutes);
+    app.route('/api/v1/auth', authRoutes);
+    app.route('/api/v1/workspaces', workspaceRoutes);
+
+    // 프로덕션 단일 컨테이너 모드: 빌드된 SPA 정적 자산 서빙 및 fallback
+    const publicDir = resolve(process.cwd(), 'public');
+    if (existsSync(publicDir)) {
+        app.use('*', serveStatic({ root: './public' }));
+        const indexHtmlPath = resolve(publicDir, 'index.html');
+        app.get('*', (c) => {
+            if (c.req.path.startsWith('/api/')) {
+                return c.notFound();
+            }
+            return c.html(readFileSync(indexHtmlPath, 'utf8'));
+        });
+    }
+
+    return app;
+}

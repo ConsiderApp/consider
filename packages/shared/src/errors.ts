@@ -1,0 +1,33 @@
+export const ERROR_CODES = {
+    UNAUTHORIZED: 'ERR_UNAUTHORIZED',
+    FORBIDDEN: 'ERR_FORBIDDEN',
+    NOT_FOUND: 'ERR_NOT_FOUND',
+    VALIDATION: 'ERR_VALIDATION',
+    CONFLICT: 'ERR_CONFLICT',
+    DOC_VERSION_CONFLICT: 'ERR_DOC_VERSION_CONFLICT',
+    RATE_LIMITED: 'ERR_RATE_LIMITED',
+    CSRF_INVALID: 'ERR_CSRF_INVALID',
+    SETUP_ALREADY_COMPLETED: 'ERR_SETUP_ALREADY_COMPLETED',
+    SETUP_REQUIRED: 'ERR_SETUP_REQUIRED',
+    INVALID_CREDENTIALS: 'ERR_INVALID_CREDENTIALS',
+    EMAIL_ALREADY_EXISTS: 'ERR_EMAIL_ALREADY_EXISTS',
+    TOKEN_INVALID_OR_EXPIRED: 'ERR_TOKEN_INVALID_OR_EXPIRED',
+    UPLOAD_INVALID_TYPE: 'ERR_UPLOAD_INVALID_TYPE',
+    INTERNAL: 'ERR_INTERNAL'
+} as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
+
+export interface ApiSuccess<T> {
+    data: T;
+    meta?: {
+        nextCursor?: string | null;
+    };
+}
+
+export interface ApiError {
+    error: {
+        code: ErrorCode;
+        details?: Record<string, unknown>;
+    };
+}

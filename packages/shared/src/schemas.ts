@@ -1,0 +1,155 @@
+import { z } from 'zod';
+import { AUTH_TOKEN_KINDS, LOCALES, WORKSPACE_ROLES } from './constants.js';
+
+const emailField = z.string().trim().toLowerCase().email().max(255);
+const passwordField = z.string().min(8).max(128);
+const nameField = z.string().trim().min(1).max(80);
+const issuePrefixField = z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z][A-Z0-9]{1,7}$/);
+
+export const setupInitSchema = z.object({
+    instanceName: z.string().trim().min(1).max(80),
+    defaultLocale: z.enum(LOCALES),
+    workspaceName: z.string().trim().min(1).max(80),
+    issuePrefix: issuePrefixField,
+    adminName: nameField,
+    adminEmail: emailField,
+    adminPassword: passwordField
+});
+
+export const loginSchema = z.object({
+    email: emailField,
+    password: z.string().min(1).max(128)
+});
+
+export const changePasswordSchema = z.object({
+    currentPassword: z.string().min(1).max(128),
+    newPassword: passwordField
+});
+
+export const updateProfileSchema = z.object({
+    name: nameField.optional(),
+    locale: z.enum(LOCALES).optional()
+});
+
+export const createMemberUserSchema = z.object({
+    name: nameField,
+    email: emailField,
+    password: passwordField,
+    role: z.enum(['admin', 'member']),
+    mustChangePassword: z.boolean().default(true)
+});
+
+export const createAuthTokenSchema = z.object({
+    kind: z.enum(AUTH_TOKEN_KINDS),
+    workspaceId: z.string().uuid().optional(),
+    targetUserId: z.string().uuid().optional(),
+    role: z.enum(['admin', 'member']).default('member'),
+    expiresInHours: z.number().int().min(1).max(24 * 30).default(24 * 7)
+});
+
+export const acceptInviteSchema = z.object({
+    token: z.string().min(16).max(256),
+    name: nameField,
+    email: emailField,
+    password: passwordField
+});
+
+export const resetPasswordSchema = z.object({
+    token: z.string().min(16).max(256),
+    newPassword: passwordField
+});
+
+export const createWorkspaceSchema = z.object({
+    name: z.string().trim().min(1).max(80),
+    issuePrefix: issuePrefixField
+});
+
+export const updateWorkspaceSchema = z.object({
+    name: z.string().trim().min(1).max(80).optional(),
+    issuePrefix: issuePrefixField.optional()
+});
+
+export interface WorkspaceMemberDto {
+    userId: string;
+    email: string;
+    name: string;
+    avatarUrl: string | null;
+    role: (typeof WORKSPACE_ROLES)[number];
+    mustChangePassword: boolean;
+    joinedAt: string;
+}
+
+export interface SessionUserDto {
+    id: string;
+    email: string;
+    name: string;
+    avatarUrl: string | null;
+    locale: (typeof LOCALES)[number];
+    mustChangePassword: boolean;
+}
+
+export interface WorkspaceSummaryDto {
+    id: string;
+    name: string;
+    slug: string;
+    issuePrefix: string;
+    role: (typeof WORKSPACE_ROLES)[number];
+}
+
+export interface ExtractedEntityLink {
+    targetType: 'doc' | 'issue';
+    targetId: string;
+    linkKind: 'embed' | 'mention';
+}
+
+interface ProseMirrorNodeLike {
+    type?: string;
+    attrs?: Record<string, unknown>;
+    content?: ProseMirrorNodeLike[];
+}
+
+// ProseMirror JSON에서 이슈 임베드·문서/이슈 멘션 링크를 중복 없이 추출
+export function extractEntityLinks(doc: unknown): ExtractedEntityLink[] {
+    const seen = new Set<string>();
+    const links: ExtractedEntityLink[] = [];
+
+    const visit = (node: unknown) => {
+        if (!node || typeof node !== 'object') {
+            return;
+        }
+        const n = node as ProseMirrorNodeLike;
+        if (n.type === 'issueEmbed' && typeof n.attrs?.issueId === 'string') {
+            const key = `issue:${n.attrs.issueId}:embed`;
+            if (!seen.has(key)) {
+                seen.add(key);
+                links.push({ targetType: 'issue', targetId: n.attrs.issueId, linkKind: 'embed' });
+            }
+        } else if (
+            n.type === 'entityMention' &&
+            (n.attrs?.entityType === 'doc' || n.attrs?.entityType === 'issue') &&
+            typeof n.attrs?.entityId === 'string'
+        ) {
+            const key = `${n.attrs.entityType}:${n.attrs.entityId}:mention`;
+            if (!seen.has(key)) {
+                seen.add(key);
+                links.push({
+                    targetType: n.attrs.entityType,
+                    targetId: n.attrs.entityId,
+                    linkKind: 'mention'
+                });
+            }
+        }
+        if (Array.isArray(n.content)) {
+            for (const child of n.content) {
+                visit(child);
+            }
+        }
+    };
+
+    visit(doc);
+    return links;
+}

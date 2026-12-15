@@ -1,0 +1,214 @@
+import {
+    createMemberUserSchema,
+    createWorkspaceSchema,
+    ERROR_CODES,
+    updateWorkspaceSchema
+} from '@consider/shared';
+import { and, eq } from 'drizzle-orm';
+import { Hono } from 'hono';
+import { db } from '../db/client.js';
+import { users, workspaceMembers, workspaces } from '../db/schema.js';
+import { hashPassword, slugifyWorkspace } from '../lib/crypto.js';
+import {
+    requireAuth,
+    requireWorkspaceRole,
+    type AuthContextVariables
+} from '../middleware/auth.js';
+import { AppError } from '../middleware/error-handler.js';
+
+export const workspaceRoutes = new Hono<{ Variables: AuthContextVariables }>();
+
+workspaceRoutes.use('*', requireAuth);
+
+workspaceRoutes.get('/', async (c) => {
+    const user = c.get('user');
+    const rows = await db
+        .select({
+            id: workspaces.id,
+            name: workspaces.name,
+            slug: workspaces.slug,
+            issuePrefix: workspaces.issuePrefix,
+            role: workspaceMembers.role
+        })
+        .from(workspaceMembers)
+        .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+        .where(eq(workspaceMembers.userId, user.id));
+
+    return c.json({ data: rows });
+});
+
+workspaceRoutes.post('/', async (c) => {
+    const user = c.get('user');
+    const body = createWorkspaceSchema.parse(await c.req.json());
+    const slug = `${slugifyWorkspace(body.name)}-${Math.random().toString(36).slice(2, 6)}`;
+
+    const created = await db.transaction(async (tx) => {
+        const [ws] = await tx
+            .insert(workspaces)
+            .values({ name: body.name, slug, issuePrefix: body.issuePrefix })
+            .returning();
+
+        await tx.insert(workspaceMembers).values({
+            workspaceId: ws!.id,
+            userId: user.id,
+            role: 'owner'
+        });
+
+        return ws!;
+    });
+
+    return c.json(
+        {
+            data: {
+                id: created.id,
+                name: created.name,
+                slug: created.slug,
+                issuePrefix: created.issuePrefix,
+                role: 'owner' as const
+            }
+        },
+        201
+    );
+});
+
+workspaceRoutes.patch('/:id', requireWorkspaceRole(['owner', 'admin']), async (c) => {
+    const workspaceId = c.req.param('id');
+    const body = updateWorkspaceSchema.parse(await c.req.json());
+
+    const [updated] = await db
+        .update(workspaces)
+        .set({
+            ...(body.name !== undefined ? { name: body.name } : {}),
+            ...(body.issuePrefix !== undefined ? { issuePrefix: body.issuePrefix } : {})
+        })
+        .where(eq(workspaces.id, workspaceId))
+        .returning({
+            id: workspaces.id,
+            name: workspaces.name,
+            slug: workspaces.slug,
+            issuePrefix: workspaces.issuePrefix
+        });
+
+    if (!updated) {
+        throw new AppError(404, ERROR_CODES.NOT_FOUND);
+    }
+
+    return c.json({ data: updated });
+});
+
+workspaceRoutes.get('/:id/members', requireWorkspaceRole(['owner', 'admin', 'member']), async (c) => {
+    const workspaceId = c.req.param('id');
+    const members = await db
+        .select({
+            userId: users.id,
+            email: users.email,
+            name: users.name,
+            avatarUrl: users.avatarUrl,
+            role: workspaceMembers.role,
+            mustChangePassword: users.mustChangePassword,
+            joinedAt: workspaceMembers.joinedAt
+        })
+        .from(workspaceMembers)
+        .innerJoin(users, eq(workspaceMembers.userId, users.id))
+        .where(eq(workspaceMembers.workspaceId, workspaceId));
+
+    return c.json({
+        data: members.map((m) => ({
+            ...m,
+            joinedAt: m.joinedAt.toISOString()
+        }))
+    });
+});
+
+// 관리자가 직접 멤버 계정 생성 (이메일 인증 미필수, 최초 로그인 비밀번호 변경 유도 옵션)
+workspaceRoutes.post(
+    '/:id/members/create-user',
+    requireWorkspaceRole(['owner', 'admin']),
+    async (c) => {
+        const workspaceId = c.req.param('id');
+        const body = createMemberUserSchema.parse(await c.req.json());
+        const passwordHash = await hashPassword(body.password);
+
+        const created = await db.transaction(async (tx) => {
+            const [existing] = await tx
+                .select({ id: users.id })
+                .from(users)
+                .where(eq(users.email, body.email))
+                .limit(1);
+
+            if (existing) {
+                throw new AppError(409, ERROR_CODES.EMAIL_ALREADY_EXISTS);
+            }
+
+            const [newUser] = await tx
+                .insert(users)
+                .values({
+                    email: body.email,
+                    passwordHash,
+                    name: body.name,
+                    locale: 'en',
+                    mustChangePassword: body.mustChangePassword
+                })
+                .returning();
+
+            const [member] = await tx
+                .insert(workspaceMembers)
+                .values({
+                    workspaceId,
+                    userId: newUser!.id,
+                    role: body.role
+                })
+                .returning();
+
+            return {
+                userId: newUser!.id,
+                email: newUser!.email,
+                name: newUser!.name,
+                avatarUrl: newUser!.avatarUrl,
+                role: member!.role,
+                mustChangePassword: newUser!.mustChangePassword,
+                joinedAt: member!.joinedAt.toISOString()
+            };
+        });
+
+        return c.json({ data: created }, 201);
+    }
+);
+
+workspaceRoutes.delete(
+    '/:id/members/:userId',
+    requireWorkspaceRole(['owner', 'admin']),
+    async (c) => {
+        const workspaceId = c.req.param('id');
+        const targetUserId = c.req.param('userId');
+
+        const [target] = await db
+            .select({ role: workspaceMembers.role })
+            .from(workspaceMembers)
+            .where(
+                and(
+                    eq(workspaceMembers.workspaceId, workspaceId),
+                    eq(workspaceMembers.userId, targetUserId)
+                )
+            )
+            .limit(1);
+
+        if (!target) {
+            throw new AppError(404, ERROR_CODES.NOT_FOUND);
+        }
+        if (target.role === 'owner') {
+            throw new AppError(403, ERROR_CODES.FORBIDDEN);
+        }
+
+        await db
+            .delete(workspaceMembers)
+            .where(
+                and(
+                    eq(workspaceMembers.workspaceId, workspaceId),
+                    eq(workspaceMembers.userId, targetUserId)
+                )
+            );
+
+        return c.json({ data: { ok: true } });
+    }
+);
