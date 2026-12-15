@@ -14,7 +14,10 @@
     "lightMode": "Light mode",
     "language": "Language",
     "back": "Back",
-    "continue": "Continue"
+    "continue": "Continue",
+    "retry": "Retry",
+    "serverUnreachable": "Could not reach the server. Check that Consider and PostgreSQL are running.",
+    "unexpectedError": "Something went wrong while rendering this view."
   },
   "nav": {
     "inbox": "Inbox",

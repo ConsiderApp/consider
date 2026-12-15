@@ -1,5 +1,6 @@
+import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
-import { isAllowedOrigin } from './csrf.js';
+import { isAllowedOrigin, securityHeaders } from './csrf.js';
 import { MemoryRateLimiter } from './rate-limit.js';
 
 describe('security middlewares', () => {
@@ -19,5 +20,22 @@ describe('security middlewares', () => {
         expect(limiter.consume('ip1', 200)).toBe(true);
         expect(limiter.consume('ip1', 300)).toBe(false);
         expect(limiter.consume('ip1', 1101)).toBe(true);
+    });
+
+    it('attaches baseline HTTP security headers and HSTS only on HTTPS', async () => {
+        const httpApp = new Hono();
+        httpApp.use('*', securityHeaders(false));
+        httpApp.get('/ping', (c) => c.text('ok'));
+        const httpRes = await httpApp.request('/ping');
+        expect(httpRes.headers.get('x-content-type-options')).toBe('nosniff');
+        expect(httpRes.headers.get('x-frame-options')).toBe('DENY');
+        expect(httpRes.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+        expect(httpRes.headers.get('strict-transport-security')).toBeNull();
+
+        const httpsApp = new Hono();
+        httpsApp.use('*', securityHeaders(true));
+        httpsApp.get('/ping', (c) => c.text('ok'));
+        const httpsRes = await httpsApp.request('/ping');
+        expect(httpsRes.headers.get('strict-transport-security')).toContain('max-age=');
     });
 });

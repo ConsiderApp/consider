@@ -1,7 +1,7 @@
 import { sqlClient } from './client.js';
 
-// 서버 기동 시 자동 실행되는 멱등 초기 스키마 및 검색 확장 부트스트랩
-// shortcut: Phase 2+ 스키마 변경부터는 drizzle-kit SQL 마이그레이터로 전환
+// 서버 기동 시 자동 실행되는 멱등 스키마 및 검색 확장 부트스트랩
+// shortcut: 컬럼 변경/데이터 이관 마이그레이션이 필요해지면 버전별 SQL 파일 마이그레이터로 전환
 export async function runMigrations(): Promise<void> {
     await sqlClient.unsafe(`
         CREATE EXTENSION IF NOT EXISTS pg_trgm;

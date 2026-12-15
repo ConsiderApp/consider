@@ -14,7 +14,10 @@
     "lightMode": "라이트 모드",
     "language": "언어",
     "back": "이전",
-    "continue": "다음"
+    "continue": "다음",
+    "retry": "다시 시도",
+    "serverUnreachable": "서버에 연결할 수 없습니다. Consider 서버와 PostgreSQL 상태를 확인해 주세요.",
+    "unexpectedError": "화면을 렌더링하는 중 예상치 못한 오류가 발생했습니다."
   },
   "nav": {
     "inbox": "수신함",

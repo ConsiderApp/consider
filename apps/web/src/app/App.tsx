@@ -1,6 +1,6 @@
 import type { Locale, SessionUserDto, WorkspaceSummaryDto } from '@consider/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { lazy, Suspense, useEffect } from 'react';
+import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import AppShell from '../components/layout/AppShell.js';
 import InviteAcceptPage from '../features/auth/InviteAcceptPage.js';
@@ -8,14 +8,45 @@ import LoginPage from '../features/auth/LoginPage.js';
 import ResetPasswordPage from '../features/auth/ResetPasswordPage.js';
 import SetupPage from '../features/auth/SetupPage.js';
 import SettingsPage from '../features/workspaces/SettingsPage.js';
+import { useI18n } from '../i18n/index.js';
+import { ApiClientError, apiRequest } from '../lib/apiClient.js';
+import { useUIStore } from '../lib/useUIStore.js';
 
 const DocumentsPage = lazy(() => import('../features/docs/DocumentsPage.js'));
 const IssuesPage = lazy(() => import('../features/issues/IssuesPage.js'));
 const IssueDetailPage = lazy(() => import('../features/issues/IssueDetailPage.js'));
 const InboxPage = lazy(() => import('../features/inbox/InboxPage.js'));
-import { useI18n } from '../i18n/index.js';
-import { ApiClientError, apiRequest } from '../lib/apiClient.js';
-import { useUIStore } from '../lib/useUIStore.js';
+
+class AppErrorBoundary extends Component<
+    { fallbackText: string; retryLabel: string; children: ReactNode },
+    { hasError: boolean }
+> {
+    state = { hasError: false };
+
+    static getDerivedStateFromError() {
+        return { hasError: true };
+    }
+
+    render() {
+        if (this.state.hasError) {
+            return (
+                <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+                    <p className="text-[13px] text-[var(--text-secondary)]">
+                        {this.props.fallbackText}
+                    </p>
+                    <button
+                        type="button"
+                        onClick={() => window.location.reload()}
+                        className="h-8 cursor-pointer rounded-[8px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-fg)]"
+                    >
+                        {this.props.retryLabel}
+                    </button>
+                </div>
+            );
+        }
+        return this.props.children;
+    }
+}
 
 interface SetupStatus {
     setupCompleted: boolean;
@@ -88,6 +119,23 @@ const App = () => {
         );
     }
 
+    if (setupQuery.isError) {
+        return (
+            <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+                <p className="text-[13px] text-[var(--text-secondary)]">
+                    {t('common.serverUnreachable')}
+                </p>
+                <button
+                    type="button"
+                    onClick={() => void setupQuery.refetch()}
+                    className="h-8 cursor-pointer rounded-[8px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-fg)]"
+                >
+                    {t('common.retry')}
+                </button>
+            </div>
+        );
+    }
+
     if (setupQuery.data && !setupQuery.data.setupCompleted) {
         return (
             <Routes>
@@ -124,6 +172,10 @@ const App = () => {
     }
 
     return (
+        <AppErrorBoundary
+            fallbackText={t('common.unexpectedError')}
+            retryLabel={t('common.retry')}
+        >
         <Routes>
             <Route
                 path="/invite/:token"
@@ -215,6 +267,7 @@ const App = () => {
                 }
             />
         </Routes>
+        </AppErrorBoundary>
     );
 };
 

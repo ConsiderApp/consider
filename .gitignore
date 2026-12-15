@@ -13,9 +13,10 @@ build/
 .env.*
 !.env.example
 
-# Local runtime data
+# Local runtime data & backups
 data/
 uploads/
+backups/
 *.log
 
 # Tests & coverage

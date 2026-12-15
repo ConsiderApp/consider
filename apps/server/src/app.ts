@@ -4,7 +4,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { config } from './config.js';
 import { sqlClient } from './db/client.js';
-import { csrfProtection } from './middleware/csrf.js';
+import { csrfProtection, securityHeaders } from './middleware/csrf.js';
 import { handleAppError } from './middleware/error-handler.js';
 import { authRoutes } from './routes/auth.js';
 import { cycleRoutes, labelRoutes } from './routes/cycles-labels.js';
@@ -20,6 +20,7 @@ export function createApp(): Hono {
     const app = new Hono();
 
     app.onError(handleAppError);
+    app.use('*', securityHeaders(config.isHttps));
 
     app.get('/api/health', async (c) => {
         await sqlClient`SELECT 1`;
@@ -48,17 +49,22 @@ export function createApp(): Hono {
     app.route('/api/v1/w/:ws/uploads', workspaceUploadRoutes);
     app.route('/api/v1/uploads', uploadDownloadRoutes);
 
-    // 프로덕션 단일 컨테이너 모드: 빌드된 SPA 정적 자산 서빙 및 fallback
+    // 프로덕션 단일 컨테이너 모드: 빌드된 SPA 정적 자산 서빙 및 fallback (index.html 1회 캐시)
     const publicDir = resolve(process.cwd(), 'public');
     if (existsSync(publicDir)) {
         app.use('*', serveStatic({ root: './public' }));
         const indexHtmlPath = resolve(publicDir, 'index.html');
-        app.get('*', (c) => {
-            if (c.req.path.startsWith('/api/')) {
-                return c.notFound();
-            }
-            return c.html(readFileSync(indexHtmlPath, 'utf8'));
-        });
+        const cachedIndexHtml = existsSync(indexHtmlPath)
+            ? readFileSync(indexHtmlPath, 'utf8')
+            : null;
+        if (cachedIndexHtml) {
+            app.get('*', (c) => {
+                if (c.req.path.startsWith('/api/')) {
+                    return c.notFound();
+                }
+                return c.html(cachedIndexHtml);
+            });
+        }
     }
 
     return app;

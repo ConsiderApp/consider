@@ -27,6 +27,7 @@
     "lint": "eslint .",
     "test": "pnpm -r test",
     "check:i18n": "node scripts/check-i18n.mjs",
+    "verify": "pnpm run check:i18n && pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run build",
     "db:up": "docker compose -f docker/docker-compose.dev.yml up -d",
     "db:down": "docker compose -f docker/docker-compose.dev.yml down",
     "db:seed": "pnpm --filter @consider/server db:seed"
