@@ -1,10 +1,8 @@
 import type { Locale, SessionUserDto, WorkspaceSummaryDto } from '@consider/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckSquare, Inbox } from 'lucide-react';
 import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import AppShell from '../components/layout/AppShell.js';
-import SectionPlaceholder from '../components/layout/SectionPlaceholder.js';
 import InviteAcceptPage from '../features/auth/InviteAcceptPage.js';
 import LoginPage from '../features/auth/LoginPage.js';
 import ResetPasswordPage from '../features/auth/ResetPasswordPage.js';
@@ -12,6 +10,9 @@ import SetupPage from '../features/auth/SetupPage.js';
 import SettingsPage from '../features/workspaces/SettingsPage.js';
 
 const DocumentsPage = lazy(() => import('../features/docs/DocumentsPage.js'));
+const IssuesPage = lazy(() => import('../features/issues/IssuesPage.js'));
+const IssueDetailPage = lazy(() => import('../features/issues/IssueDetailPage.js'));
+const InboxPage = lazy(() => import('../features/inbox/InboxPage.js'));
 import { useI18n } from '../i18n/index.js';
 import { ApiClientError, apiRequest } from '../lib/apiClient.js';
 import { useUIStore } from '../lib/useUIStore.js';
@@ -178,23 +179,15 @@ const App = () => {
                                     />
                                     <Route
                                         path="/issues"
-                                        element={
-                                            <SectionPlaceholder
-                                                icon={CheckSquare}
-                                                title={t('pages.issuesTitle')}
-                                                description={t('pages.issuesEmpty')}
-                                            />
-                                        }
+                                        element={<IssuesPage workspace={activeWorkspace} />}
+                                    />
+                                    <Route
+                                        path="/issues/:issueId"
+                                        element={<IssueDetailPage workspace={activeWorkspace} />}
                                     />
                                     <Route
                                         path="/inbox"
-                                        element={
-                                            <SectionPlaceholder
-                                                icon={Inbox}
-                                                title={t('pages.inboxTitle')}
-                                                description={t('pages.inboxEmpty')}
-                                            />
-                                        }
+                                        element={<InboxPage workspace={activeWorkspace} />}
                                     />
                                     <Route
                                         path="/settings"

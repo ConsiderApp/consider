@@ -1,3 +1,4 @@
+import type { SearchHitDto } from '@consider/shared';
 import {
     CheckSquare,
     FileText,
@@ -11,27 +12,31 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useI18n } from '../../i18n/index.js';
+import { apiRequest } from '../../lib/apiClient.js';
 import { useUIStore } from '../../lib/useUIStore.js';
 
 interface CommandPaletteProps {
     open: boolean;
+    workspaceId: string | null;
     onClose: () => void;
 }
 
-const CommandPalette = ({ open, onClose }: CommandPaletteProps) => {
+const CommandPalette = ({ open, workspaceId, onClose }: CommandPaletteProps) => {
     const { t, locale, setLocale } = useI18n();
     const { theme, toggleTheme } = useUIStore();
     const navigate = useNavigate();
     const [query, setQuery] = useState('');
+    const [searchHits, setSearchHits] = useState<SearchHitDto[]>([]);
     const [activeIdx, setActiveIdx] = useState(0);
     const inputRef = useRef<HTMLInputElement>(null);
     const openerRef = useRef<HTMLElement | null>(null);
 
-    const commands = useMemo(
+    const staticCommands = useMemo(
         () => [
             {
                 id: 'docs',
                 label: t('palette.goToDocuments'),
+                meta: '',
                 shortcut: 'G D',
                 icon: FileText,
                 run: () => navigate('/documents')
@@ -39,6 +44,7 @@ const CommandPalette = ({ open, onClose }: CommandPaletteProps) => {
             {
                 id: 'issues',
                 label: t('palette.goToIssues'),
+                meta: '',
                 shortcut: 'G I',
                 icon: CheckSquare,
                 run: () => navigate('/issues')
@@ -46,6 +52,7 @@ const CommandPalette = ({ open, onClose }: CommandPaletteProps) => {
             {
                 id: 'inbox',
                 label: t('palette.goToInbox'),
+                meta: '',
                 shortcut: 'G N',
                 icon: Inbox,
                 run: () => navigate('/inbox')
@@ -53,6 +60,7 @@ const CommandPalette = ({ open, onClose }: CommandPaletteProps) => {
             {
                 id: 'settings',
                 label: t('palette.goToSettings'),
+                meta: '',
                 shortcut: 'G S',
                 icon: Settings,
                 run: () => navigate('/settings')
@@ -60,6 +68,7 @@ const CommandPalette = ({ open, onClose }: CommandPaletteProps) => {
             {
                 id: 'theme',
                 label: t('palette.toggleTheme'),
+                meta: '',
                 shortcut: '',
                 icon: theme === 'dark' ? Sun : Moon,
                 run: () => toggleTheme()
@@ -67,6 +76,7 @@ const CommandPalette = ({ open, onClose }: CommandPaletteProps) => {
             {
                 id: 'lang',
                 label: t('palette.switchLanguage'),
+                meta: '',
                 shortcut: locale.toUpperCase(),
                 icon: Globe,
                 run: () => setLocale(locale === 'en' ? 'ko' : 'en')
@@ -75,13 +85,37 @@ const CommandPalette = ({ open, onClose }: CommandPaletteProps) => {
         [locale, navigate, setLocale, t, theme, toggleTheme]
     );
 
-    const filtered = useMemo(() => {
-        const q = query.trim().toLowerCase();
-        if (!q) {
-            return commands;
+    useEffect(() => {
+        if (!open || !workspaceId) {
+            return;
         }
-        return commands.filter((cmd) => cmd.label.toLowerCase().includes(q));
-    }, [commands, query]);
+        const timer = window.setTimeout(() => {
+            const params = new URLSearchParams({ q: query.trim() });
+            apiRequest<SearchHitDto[]>(`/api/v1/w/${workspaceId}/search?${params.toString()}`)
+                .then((hits) => setSearchHits(hits))
+                .catch(() => setSearchHits([]));
+        }, 120);
+        return () => window.clearTimeout(timer);
+    }, [open, query, workspaceId]);
+
+    const items = useMemo(() => {
+        const q = query.trim().toLowerCase();
+        const hitItems = searchHits.slice(0, 8).map((hit) => ({
+            id: `${hit.entityType}:${hit.id}`,
+            label: hit.title,
+            meta: hit.key ?? '',
+            shortcut: '',
+            icon: hit.entityType === 'issue' ? CheckSquare : FileText,
+            run: () =>
+                navigate(
+                    hit.entityType === 'issue' ? `/issues/${hit.id}` : `/documents/${hit.id}`
+                )
+        }));
+        const filteredStatic = q
+            ? staticCommands.filter((cmd) => cmd.label.toLowerCase().includes(q))
+            : staticCommands;
+        return [...hitItems, ...filteredStatic];
+    }, [navigate, query, searchHits, staticCommands]);
 
     useEffect(() => {
         if (open) {
@@ -104,7 +138,7 @@ const CommandPalette = ({ open, onClose }: CommandPaletteProps) => {
     }
 
     const execute = (index: number) => {
-        const item = filtered[index];
+        const item = items[index];
         if (!item) {
             return;
         }
@@ -132,11 +166,11 @@ const CommandPalette = ({ open, onClose }: CommandPaletteProps) => {
                         onClose();
                     } else if (e.key === 'ArrowDown') {
                         e.preventDefault();
-                        setActiveIdx((i) => (filtered.length ? (i + 1) % filtered.length : 0));
+                        setActiveIdx((i) => (items.length ? (i + 1) % items.length : 0));
                     } else if (e.key === 'ArrowUp') {
                         e.preventDefault();
                         setActiveIdx((i) =>
-                            filtered.length ? (i - 1 + filtered.length) % filtered.length : 0
+                            items.length ? (i - 1 + items.length) % items.length : 0
                         );
                     } else if (e.key === 'Enter') {
                         e.preventDefault();
@@ -157,13 +191,13 @@ const CommandPalette = ({ open, onClose }: CommandPaletteProps) => {
                     <span className="keycap">ESC</span>
                 </div>
 
-                <div className="max-h-[320px] overflow-y-auto p-2">
-                    {filtered.length === 0 ? (
+                <div className="max-h-[340px] overflow-y-auto p-2">
+                    {items.length === 0 ? (
                         <div className="px-3 py-6 text-center text-[13px] text-[var(--text-muted)]">
                             {t('palette.noResults')}
                         </div>
                     ) : (
-                        filtered.map((cmd, idx) => {
+                        items.map((cmd, idx) => {
                             const Icon = cmd.icon;
                             const isActive = idx === activeIdx;
                             return (
@@ -172,22 +206,27 @@ const CommandPalette = ({ open, onClose }: CommandPaletteProps) => {
                                     type="button"
                                     onMouseEnter={() => setActiveIdx(idx)}
                                     onClick={() => execute(idx)}
-                                    className={`flex h-9 w-full cursor-pointer items-center justify-between rounded-[8px] px-3 text-left text-[13px] ${
+                                    className={`flex h-9 w-full cursor-pointer items-center justify-between gap-3 rounded-[8px] px-3 text-left text-[13px] ${
                                         isActive
                                             ? 'bg-[var(--bg-raised)] text-[var(--text-primary)]'
                                             : 'text-[var(--text-secondary)] hover:bg-[var(--bg-raised)]'
                                     }`}
                                 >
-                                    <span className="flex items-center gap-2.5">
+                                    <span className="flex min-w-0 items-center gap-2.5">
                                         <Icon
                                             size={16}
                                             strokeWidth={1.5}
-                                            className="text-[var(--text-muted)]"
+                                            className="shrink-0 text-[var(--text-muted)]"
                                         />
-                                        {cmd.label}
+                                        {cmd.meta ? (
+                                            <span className="font-mono-tabular shrink-0 text-[12px] text-[var(--text-muted)]">
+                                                {cmd.meta}
+                                            </span>
+                                        ) : null}
+                                        <span className="truncate">{cmd.label}</span>
                                     </span>
                                     {cmd.shortcut ? (
-                                        <span className="keycap">{cmd.shortcut}</span>
+                                        <span className="keycap shrink-0">{cmd.shortcut}</span>
                                     ) : null}
                                 </button>
                             );

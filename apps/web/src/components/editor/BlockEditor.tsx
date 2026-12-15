@@ -1,4 +1,9 @@
-import type { AttachmentDto, ProseMirrorDoc } from '@consider/shared';
+import type {
+    AttachmentDto,
+    IssueSummaryDto,
+    ProseMirrorDoc,
+    SearchHitDto
+} from '@consider/shared';
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
 import Image from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
@@ -19,6 +24,7 @@ import {
     CheckSquare,
     ChevronRight,
     Code,
+    FileText,
     Heading1,
     Heading2,
     Heading3,
@@ -30,13 +36,17 @@ import {
     OctagonAlert,
     Plus,
     Quote,
+    SquarePlus,
     Table as TableIcon,
     Type
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/index.js';
+import { apiRequest } from '../../lib/apiClient.js';
 import { BlockReorderExtension } from './extensions/BlockReorderExtension.js';
 import { CalloutNode } from './extensions/CalloutNode.js';
+import { EntityMentionNode } from './extensions/EntityMentionNode.js';
+import { IssueEmbedNode } from './extensions/IssueEmbedNode.js';
 import {
     ToggleBlockNode,
     ToggleContentNode,
@@ -54,6 +64,16 @@ interface SlashState {
     left: number;
 }
 
+interface MentionState {
+    open: boolean;
+    trigger: '#' | '@';
+    query: string;
+    from: number;
+    to: number;
+    top: number;
+    left: number;
+}
+
 interface BlockEditorProps {
     docId: string;
     workspaceId: string;
@@ -61,6 +81,7 @@ interface BlockEditorProps {
     onChange: (nextContent: ProseMirrorDoc) => void;
     onUploadStatus?: (status: 'idle' | 'uploading' | 'error') => void;
     editorRef?: React.MutableRefObject<Editor | null>;
+    enableIssueIntegration?: boolean;
 }
 
 const BlockEditor = ({
@@ -69,11 +90,13 @@ const BlockEditor = ({
     initialContent,
     onChange,
     onUploadStatus,
-    editorRef
+    editorRef,
+    enableIssueIntegration = true
 }: BlockEditorProps) => {
     const { t } = useI18n();
     const isComposingRef = useRef(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
+
     const [slash, setSlash] = useState<SlashState>({
         open: false,
         query: '',
@@ -83,6 +106,23 @@ const BlockEditor = ({
         left: 0
     });
     const [slashIdx, setSlashIdx] = useState(0);
+
+    const [mention, setMention] = useState<MentionState>({
+        open: false,
+        trigger: '#',
+        query: '',
+        from: 0,
+        to: 0,
+        top: 0,
+        left: 0
+    });
+    const [mentionHits, setMentionHits] = useState<SearchHitDto[]>([]);
+    const [mentionIdx, setMentionIdx] = useState(0);
+
+    const [inlineIssueOpen, setInlineIssueOpen] = useState(false);
+    const [inlineIssueTitle, setInlineIssueTitle] = useState('');
+    const [creatingIssue, setCreatingIssue] = useState(false);
+    const [hasTextSelection, setHasTextSelection] = useState(false);
 
     const uploadImageFile = useCallback(
         async (file: File): Promise<string | null> => {
@@ -110,43 +150,68 @@ const BlockEditor = ({
         [onUploadStatus, workspaceId]
     );
 
-    const detectSlashTrigger = useCallback((ed: Editor) => {
+    const detectTriggers = useCallback((ed: Editor) => {
         if (isComposingRef.current) {
             return;
         }
         const { selection } = ed.state;
+        setHasTextSelection(!selection.empty);
+
         if (!selection.empty) {
             setSlash((prev) => (prev.open ? { ...prev, open: false } : prev));
+            setMention((prev) => (prev.open ? { ...prev, open: false } : prev));
             return;
         }
 
         const { $from } = selection;
         if ($from.parent.type.name === 'codeBlock') {
             setSlash((prev) => (prev.open ? { ...prev, open: false } : prev));
+            setMention((prev) => (prev.open ? { ...prev, open: false } : prev));
             return;
         }
 
         const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc');
-        const match = /(?:^|\s)\/([^\s/]*)$/.exec(textBefore);
 
-        if (!match) {
-            setSlash((prev) => (prev.open ? { ...prev, open: false } : prev));
+        // 1) 슬래시(/) 커맨드 감지
+        const slashMatch = /(?:^|\s)\/([^\s/]*)$/.exec(textBefore);
+        if (slashMatch) {
+            const query = slashMatch[1] ?? '';
+            const slashFrom = $from.pos - query.length - 1;
+            const coords = ed.view.coordsAtPos($from.pos);
+            setMention((prev) => (prev.open ? { ...prev, open: false } : prev));
+            setSlash({
+                open: true,
+                query,
+                from: slashFrom,
+                to: $from.pos,
+                top: coords.bottom + 6,
+                left: Math.min(coords.left, window.innerWidth - 260)
+            });
+            setSlashIdx(0);
             return;
         }
+        setSlash((prev) => (prev.open ? { ...prev, open: false } : prev));
 
-        const query = match[1] ?? '';
-        const slashFrom = $from.pos - query.length - 1;
-        const coords = ed.view.coordsAtPos($from.pos);
-
-        setSlash({
-            open: true,
-            query,
-            from: slashFrom,
-            to: $from.pos,
-            top: coords.bottom + 6,
-            left: Math.min(coords.left, window.innerWidth - 260)
-        });
-        setSlashIdx(0);
+        // 2) # (이슈) / @ (문서) 인라인 멘션 감지
+        const mentionMatch = /(?:^|\s)([#@])([^\s#@]*)$/.exec(textBefore);
+        if (mentionMatch?.[1]) {
+            const trigger = mentionMatch[1] as '#' | '@';
+            const query = mentionMatch[2] ?? '';
+            const fromPos = $from.pos - query.length - 1;
+            const coords = ed.view.coordsAtPos($from.pos);
+            setMention({
+                open: true,
+                trigger,
+                query,
+                from: fromPos,
+                to: $from.pos,
+                top: coords.bottom + 6,
+                left: Math.min(coords.left, window.innerWidth - 280)
+            });
+            setMentionIdx(0);
+            return;
+        }
+        setMention((prev) => (prev.open ? { ...prev, open: false } : prev));
     }, []);
 
     const editor = useEditor(
@@ -172,15 +237,17 @@ const BlockEditor = ({
                 ToggleBlockNode,
                 ToggleSummaryNode,
                 ToggleContentNode,
+                IssueEmbedNode.configure({ workspaceId }),
+                EntityMentionNode,
                 BlockReorderExtension
             ],
             content: initialContent,
             onUpdate: ({ editor: ed }) => {
                 onChange(ed.getJSON() as ProseMirrorDoc);
-                detectSlashTrigger(ed);
+                detectTriggers(ed);
             },
             onSelectionUpdate: ({ editor: ed }) => {
-                detectSlashTrigger(ed);
+                detectTriggers(ed);
             },
             editorProps: {
                 handlePaste: (view, event) => {
@@ -234,7 +301,7 @@ const BlockEditor = ({
                 }
             }
         },
-        [docId]
+        [docId, workspaceId]
     );
 
     useEffect(() => {
@@ -243,7 +310,7 @@ const BlockEditor = ({
         }
     }, [editor, editorRef]);
 
-    // 한글 IME 조합 구간 동안 슬래시 트리거 및 키 인터셉트 차단
+    // 한글 IME 조합 구간 동안 슬래시·멘션 트리거 차단
     useEffect(() => {
         if (!editor) {
             return;
@@ -252,6 +319,7 @@ const BlockEditor = ({
         const onStart = () => {
             isComposingRef.current = true;
             setSlash((prev) => (prev.open ? { ...prev, open: false } : prev));
+            setMention((prev) => (prev.open ? { ...prev, open: false } : prev));
         };
         const onEnd = () => {
             isComposingRef.current = false;
@@ -264,8 +332,43 @@ const BlockEditor = ({
         };
     }, [editor]);
 
-    const blockCommands = useMemo(
-        () => [
+    // #/@ 멘션 후보 조회
+    useEffect(() => {
+        if (!mention.open || !workspaceId) {
+            return;
+        }
+        const targetType = mention.trigger === '#' ? 'issue' : 'doc';
+        const timer = window.setTimeout(() => {
+            const params = new URLSearchParams({
+                q: mention.query,
+                type: targetType
+            });
+            apiRequest<SearchHitDto[]>(`/api/v1/w/${workspaceId}/search?${params.toString()}`)
+                .then((hits) => {
+                    setMentionHits(hits);
+                    setMentionIdx(0);
+                })
+                .catch(() => setMentionHits([]));
+        }, 120);
+        return () => window.clearTimeout(timer);
+    }, [mention.open, mention.query, mention.trigger, workspaceId]);
+
+    const blockCommands = useMemo(() => {
+        const list = [
+            ...(enableIssueIntegration
+                ? [
+                      {
+                          id: 'issue-embed',
+                          label: t('editor.blocks.issueEmbed'),
+                          keywords: 'issue task ticket 이슈 생성 임베드',
+                          icon: SquarePlus,
+                          run: () => {
+                              setInlineIssueTitle('');
+                              setInlineIssueOpen(true);
+                          }
+                      }
+                  ]
+                : []),
             {
                 id: 'paragraph',
                 label: t('editor.blocks.paragraph'),
@@ -381,9 +484,9 @@ const BlockEditor = ({
                     fileInputRef.current?.click();
                 }
             }
-        ],
-        [t]
-    );
+        ];
+        return list;
+    }, [enableIssueIntegration, t]);
 
     const filteredCommands = useMemo(() => {
         const q = slash.query.trim().toLowerCase();
@@ -413,37 +516,142 @@ const BlockEditor = ({
         [editor, filteredCommands, slash.from, slash.to]
     );
 
+    const selectMentionHit = useCallback(
+        (index: number) => {
+            if (!editor) {
+                return;
+            }
+            const hit = mentionHits[index];
+            if (!hit) {
+                return;
+            }
+            editor
+                .chain()
+                .focus()
+                .deleteRange({ from: mention.from, to: mention.to })
+                .insertEntityMention({
+                    entityType: hit.entityType,
+                    entityId: hit.id,
+                    label: hit.key ?? hit.title
+                })
+                .run();
+            setMention((prev) => ({ ...prev, open: false }));
+        },
+        [editor, mention.from, mention.to, mentionHits]
+    );
+
     useEffect(() => {
-        if (!slash.open) {
+        if (!slash.open && !mention.open) {
             return;
         }
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.isComposing) {
                 return;
             }
-            if (e.key === 'Escape') {
-                e.preventDefault();
-                setSlash((prev) => ({ ...prev, open: false }));
-            } else if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                setSlashIdx((i) =>
-                    filteredCommands.length ? (i + 1) % filteredCommands.length : 0
-                );
-            } else if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                setSlashIdx((i) =>
-                    filteredCommands.length
-                        ? (i - 1 + filteredCommands.length) % filteredCommands.length
-                        : 0
-                );
-            } else if (e.key === 'Enter') {
-                e.preventDefault();
-                runSlashCommand(slashIdx);
+            if (slash.open) {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setSlash((prev) => ({ ...prev, open: false }));
+                } else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setSlashIdx((i) =>
+                        filteredCommands.length ? (i + 1) % filteredCommands.length : 0
+                    );
+                } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setSlashIdx((i) =>
+                        filteredCommands.length
+                            ? (i - 1 + filteredCommands.length) % filteredCommands.length
+                            : 0
+                    );
+                } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    runSlashCommand(slashIdx);
+                }
+            } else if (mention.open) {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setMention((prev) => ({ ...prev, open: false }));
+                } else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setMentionIdx((i) => (mentionHits.length ? (i + 1) % mentionHits.length : 0));
+                } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setMentionIdx((i) =>
+                        mentionHits.length ? (i - 1 + mentionHits.length) % mentionHits.length : 0
+                    );
+                } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    selectMentionHit(mentionIdx);
+                }
             }
         };
         window.addEventListener('keydown', onKeyDown, true);
         return () => window.removeEventListener('keydown', onKeyDown, true);
-    }, [filteredCommands.length, runSlashCommand, slash.open, slashIdx]);
+    }, [
+        filteredCommands.length,
+        mention.open,
+        mentionHits.length,
+        mentionIdx,
+        runSlashCommand,
+        selectMentionHit,
+        slash.open,
+        slashIdx
+    ]);
+
+    const handleCreateInlineIssue = async (e: FormEvent) => {
+        e.preventDefault();
+        const trimmed = inlineIssueTitle.trim();
+        if (!trimmed || !editor) {
+            return;
+        }
+        setCreatingIssue(true);
+        try {
+            const created = await apiRequest<IssueSummaryDto>(`/api/v1/w/${workspaceId}/issues`, {
+                method: 'POST',
+                body: JSON.stringify({ title: trimmed })
+            });
+            editor.chain().focus().insertIssueEmbed(created.id).run();
+            setInlineIssueOpen(false);
+            setInlineIssueTitle('');
+        } finally {
+            setCreatingIssue(false);
+        }
+    };
+
+    // 선택한 문장 -> 즉시 이슈 생성 후 #CON-N 인라인 멘션으로 치환
+    const handleConvertSelectionToIssue = async () => {
+        if (!editor) {
+            return;
+        }
+        const { from, to, empty } = editor.state.selection;
+        if (empty) {
+            return;
+        }
+        const selectedText = editor.state.doc.textBetween(from, to, ' ').trim();
+        if (!selectedText) {
+            return;
+        }
+        setCreatingIssue(true);
+        try {
+            const created = await apiRequest<IssueSummaryDto>(`/api/v1/w/${workspaceId}/issues`, {
+                method: 'POST',
+                body: JSON.stringify({ title: selectedText.slice(0, 200) })
+            });
+            editor
+                .chain()
+                .focus()
+                .deleteRange({ from, to })
+                .insertEntityMention({
+                    entityType: 'issue',
+                    entityId: created.id,
+                    label: created.key
+                })
+                .run();
+        } finally {
+            setCreatingIssue(false);
+        }
+    };
 
     const openManualInsertMenu = () => {
         if (!editor) {
@@ -476,7 +684,7 @@ const BlockEditor = ({
 
     return (
         <div className="consider-editor relative">
-            <div className="mb-3 flex items-center gap-1 border-b border-[var(--border-hairline)] pb-2">
+            <div className="mb-3 flex flex-wrap items-center gap-1 border-b border-[var(--border-hairline)] pb-2">
                 <button
                     type="button"
                     onClick={openManualInsertMenu}
@@ -515,6 +723,23 @@ const BlockEditor = ({
                 >
                     <ImageIcon size={15} strokeWidth={1.5} />
                 </button>
+                {enableIssueIntegration && hasTextSelection ? (
+                    <>
+                        <div className="mx-1 h-4 w-px bg-[var(--border-hairline)]" />
+                        <button
+                            type="button"
+                            disabled={creatingIssue}
+                            onMouseDown={(e) => {
+                                e.preventDefault();
+                                void handleConvertSelectionToIssue();
+                            }}
+                            className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg-raised)] px-2 text-[12px] text-[var(--text-primary)] hover:border-[var(--accent)]"
+                        >
+                            <SquarePlus size={14} strokeWidth={1.5} className="text-[var(--accent)]" />
+                            <span>{t('editor.convertSelectionToIssue')}</span>
+                        </button>
+                    </>
+                ) : null}
                 <input
                     ref={fileInputRef}
                     type="file"
@@ -523,6 +748,37 @@ const BlockEditor = ({
                     className="hidden"
                 />
             </div>
+
+            {inlineIssueOpen ? (
+                <form
+                    onSubmit={handleCreateInlineIssue}
+                    className="mb-3 flex items-center gap-2 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5"
+                >
+                    <SquarePlus size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent)]" />
+                    <input
+                        autoFocus
+                        type="text"
+                        value={inlineIssueTitle}
+                        onChange={(e) => setInlineIssueTitle(e.target.value)}
+                        placeholder={t('editor.createIssuePrompt')}
+                        className="h-8 flex-1 bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                    />
+                    <button
+                        type="submit"
+                        disabled={creatingIssue}
+                        className="h-7 cursor-pointer rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-fg)]"
+                    >
+                        {t('common.create')}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setInlineIssueOpen(false)}
+                        className="h-7 cursor-pointer rounded-[6px] px-2 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                        {t('common.cancel')}
+                    </button>
+                </form>
+            ) : null}
 
             <EditorContent editor={editor} />
 
@@ -563,6 +819,55 @@ const BlockEditor = ({
                                         className="shrink-0 text-[var(--text-muted)]"
                                     />
                                     <span className="truncate">{cmd.label}</span>
+                                </button>
+                            );
+                        })
+                    )}
+                </div>
+            ) : null}
+
+            {mention.open ? (
+                <div
+                    style={{ top: mention.top, left: mention.left }}
+                    className="fixed z-50 max-h-[260px] w-[270px] overflow-y-auto rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1.5"
+                    role="listbox"
+                >
+                    {mentionHits.length === 0 ? (
+                        <div className="px-2.5 py-3 text-center text-[12px] text-[var(--text-muted)]">
+                            {t('editor.mentionEmpty')}
+                        </div>
+                    ) : (
+                        mentionHits.map((hit, idx) => {
+                            const Icon = hit.entityType === 'issue' ? CheckSquare : FileText;
+                            const isActive = idx === mentionIdx;
+                            return (
+                                <button
+                                    key={`${hit.entityType}:${hit.id}`}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={isActive}
+                                    onMouseEnter={() => setMentionIdx(idx)}
+                                    onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        selectMentionHit(idx);
+                                    }}
+                                    className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[13px] ${
+                                        isActive
+                                            ? 'bg-[var(--bg-raised)] text-[var(--text-primary)]'
+                                            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-raised)]'
+                                    }`}
+                                >
+                                    <Icon
+                                        size={14}
+                                        strokeWidth={1.5}
+                                        className="shrink-0 text-[var(--text-muted)]"
+                                    />
+                                    {hit.key ? (
+                                        <span className="font-mono-tabular shrink-0 text-[11px] text-[var(--text-muted)]">
+                                            {hit.key}
+                                        </span>
+                                    ) : null}
+                                    <span className="truncate">{hit.title}</span>
                                 </button>
                             );
                         })

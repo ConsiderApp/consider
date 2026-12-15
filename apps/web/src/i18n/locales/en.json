@@ -138,8 +138,75 @@
       "table": "Table",
       "toggle": "Toggle",
       "divider": "Divider",
-      "image": "Image upload"
+      "image": "Image upload",
+      "issueEmbed": "Create & embed issue"
+    },
+    "createIssuePrompt": "New issue title",
+    "convertSelectionToIssue": "Create issue from selection",
+    "mentionEmpty": "No matches"
+  },
+  "links": {
+    "backlinks": "Backlinks",
+    "empty": "No documents or issues link here yet"
+  },
+  "issues": {
+    "newIssue": "New issue",
+    "listView": "List",
+    "boardView": "Board",
+    "filterPlaceholder": "Filter issues",
+    "allStatuses": "All statuses",
+    "allPriorities": "All priorities",
+    "allCycles": "All cycles",
+    "noCycle": "No cycle",
+    "unassigned": "Unassigned",
+    "titlePlaceholder": "Issue title",
+    "descriptionLabel": "Description",
+    "properties": "Properties",
+    "statusLabel": "Status",
+    "priorityLabel": "Priority",
+    "assigneeLabel": "Assignee",
+    "cycleLabel": "Cycle",
+    "labelsLabel": "Labels",
+    "subIssues": "Sub-issues",
+    "addSubIssue": "Add sub-issue",
+    "subIssuePlaceholder": "Sub-issue title",
+    "activityTitle": "Activity & comments",
+    "commentPlaceholder": "Write a comment",
+    "addComment": "Comment",
+    "deleteIssue": "Delete issue",
+    "emptyList": "No issues match the current filter",
+    "manageCycles": "Cycles",
+    "manageLabels": "Labels",
+    "newCycleName": "Cycle name",
+    "newLabelName": "Label name",
+    "status": {
+      "backlog": "Backlog",
+      "todo": "Todo",
+      "in_progress": "In Progress",
+      "in_review": "In Review",
+      "done": "Done",
+      "canceled": "Canceled"
+    },
+    "priority": {
+      "0": "No priority",
+      "1": "Low",
+      "2": "Medium",
+      "3": "High",
+      "4": "Urgent"
+    },
+    "activity": {
+      "status": "changed status",
+      "priority": "changed priority",
+      "assignee": "updated assignee",
+      "cycle": "updated cycle",
+      "title": "renamed issue"
     }
+  },
+  "inbox": {
+    "markAllRead": "Mark all read",
+    "assigned": "assigned you to",
+    "mentioned": "mentioned you in",
+    "commented": "commented on"
   },
   "palette": {
     "placeholder": "Type a command or navigate",

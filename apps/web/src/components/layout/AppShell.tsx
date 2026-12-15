@@ -1,4 +1,5 @@
-import type { SessionUserDto, WorkspaceSummaryDto } from '@consider/shared';
+import type { NotificationDto, SessionUserDto, WorkspaceSummaryDto } from '@consider/shared';
+import { useQuery } from '@tanstack/react-query';
 import {
     CheckSquare,
     FileText,
@@ -14,6 +15,7 @@ import {
 import { type ReactNode, useCallback } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useI18n } from '../../i18n/index.js';
+import { apiRequest } from '../../lib/apiClient.js';
 import { useShortcuts } from '../../lib/useShortcuts.js';
 import { useUIStore } from '../../lib/useUIStore.js';
 import CommandPalette from './CommandPalette.js';
@@ -58,11 +60,24 @@ const AppShell = ({
         onNavigate: navigate
     });
 
+    const inboxQuery = useQuery({
+        queryKey: ['notifications', activeWorkspace?.id],
+        queryFn: () =>
+            apiRequest<{ items: NotificationDto[]; unreadCount: number }>(
+                `/api/v1/w/${activeWorkspace!.id}/notifications`
+            ),
+        enabled: Boolean(activeWorkspace?.id),
+        refetchInterval: 30_000,
+        refetchOnWindowFocus: true
+    });
+
+    const unreadCount = inboxQuery.data?.unreadCount ?? 0;
+
     const navItems = [
-        { to: '/inbox', label: t('nav.inbox'), icon: Inbox, shortcut: 'G N' },
-        { to: '/issues', label: t('nav.issues'), icon: CheckSquare, shortcut: 'G I' },
-        { to: '/documents', label: t('nav.documents'), icon: FileText, shortcut: 'G D' },
-        { to: '/settings', label: t('nav.settings'), icon: Settings, shortcut: 'G S' }
+        { to: '/inbox', label: t('nav.inbox'), icon: Inbox, shortcut: 'G N', badge: unreadCount },
+        { to: '/issues', label: t('nav.issues'), icon: CheckSquare, shortcut: 'G I', badge: 0 },
+        { to: '/documents', label: t('nav.documents'), icon: FileText, shortcut: 'G D', badge: 0 },
+        { to: '/settings', label: t('nav.settings'), icon: Settings, shortcut: 'G S', badge: 0 }
     ];
 
     const currentSection =
@@ -160,8 +175,15 @@ const AppShell = ({
                                         />
                                         {item.label}
                                     </span>
-                                    <span className="keycap opacity-0 group-hover:opacity-100">
-                                        {item.shortcut}
+                                    <span className="flex items-center gap-1.5">
+                                        {item.badge > 0 ? (
+                                            <span className="font-mono-tabular text-[11px] font-medium text-[var(--accent)]">
+                                                {item.badge}
+                                            </span>
+                                        ) : null}
+                                        <span className="keycap opacity-0 group-hover:opacity-100">
+                                            {item.shortcut}
+                                        </span>
                                     </span>
                                 </NavLink>
                             );
@@ -265,7 +287,11 @@ const AppShell = ({
                 <main className="min-h-0 flex-1 overflow-y-auto">{children}</main>
             </div>
 
-            <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+            <CommandPalette
+                open={paletteOpen}
+                workspaceId={activeWorkspace?.id ?? null}
+                onClose={() => setPaletteOpen(false)}
+            />
         </div>
     );
 };

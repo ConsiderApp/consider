@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import BacklinksPanel from '../../components/editor/BacklinksPanel.js';
 import BlockEditor from '../../components/editor/BlockEditor.js';
 import { useI18n } from '../../i18n/index.js';
 import { ApiClientError, apiRequest } from '../../lib/apiClient.js';
@@ -475,6 +476,12 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                                     setContent(nextDoc);
                                     scheduleSave(title, nextDoc);
                                 }}
+                            />
+
+                            <BacklinksPanel
+                                workspaceId={wsId}
+                                entityType="doc"
+                                entityId={docQuery.data.id}
                             />
                         </div>
                     </>
