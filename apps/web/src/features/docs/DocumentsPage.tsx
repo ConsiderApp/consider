@@ -999,7 +999,26 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
                         ) : null}
 
                         {/* 본문 영역 + 우측 플로팅 목차 카드 */}
-                        <div ref={editorScrollRef} className="min-h-0 flex-1 overflow-y-auto">
+                        <div
+                            ref={editorScrollRef}
+                            onMouseDown={(e) => {
+                                if (e.target !== e.currentTarget) return;
+                                const ed = editorRef.current;
+                                if (!ed) return;
+                                e.preventDefault();
+                                const lastChild = ed.state.doc.lastChild;
+                                if (lastChild && lastChild.type.name === 'paragraph') {
+                                    ed.chain().focus('end').run();
+                                } else {
+                                    const endPos = ed.state.doc.content.size;
+                                    ed.chain()
+                                        .insertContentAt(endPos, { type: 'paragraph' })
+                                        .focus(endPos + 1)
+                                        .run();
+                                }
+                            }}
+                            className="min-h-0 flex-1 overflow-y-auto"
+                        >
                             <div className="mx-auto flex w-full max-w-[1060px] items-start justify-center gap-10 px-8 pt-8 pb-24">
                                 <div className="min-w-0 max-w-[720px] flex-1">
                                     <div className="mb-6 pl-12">

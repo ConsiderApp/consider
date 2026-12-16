@@ -1234,6 +1234,22 @@ const BlockEditor = ({
         setSlashIdx(0);
     };
 
+    const focusBottomLine = useCallback(() => {
+        if (!editor) return;
+        const { doc } = editor.state;
+        const lastChild = doc.lastChild;
+        if (lastChild && lastChild.type.name === 'paragraph') {
+            editor.chain().focus('end').run();
+            return;
+        }
+        const endPos = doc.content.size;
+        editor
+            .chain()
+            .insertContentAt(endPos, { type: 'paragraph' })
+            .focus(endPos + 1)
+            .run();
+    }, [editor]);
+
     const handleFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         e.target.value = '';
@@ -1583,6 +1599,15 @@ const BlockEditor = ({
             ) : null}
 
             <EditorContent editor={editor} />
+
+            {/* 에디터 하단 빈 공간 클릭 시 맨 아래줄(비단락 블록 뒤면 새 단락 생성)에 즉시 포커스 */}
+            <div
+                onMouseDown={(e) => {
+                    e.preventDefault();
+                    focusBottomLine();
+                }}
+                className="min-h-[260px] w-full cursor-text"
+            />
 
             {slash.open ? (
                 <div
