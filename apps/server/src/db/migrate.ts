@@ -253,13 +253,18 @@ export async function runMigrations(): Promise<void> {
 
         for (const migration of pending) {
             console.log(`[consider] applying migration ${migration.version}_${migration.name}`);
-            await conn.begin(async (tx) => {
-                await tx.unsafe(migration.sql);
-                await tx`
+            await conn.unsafe('BEGIN');
+            try {
+                await conn.unsafe(migration.sql);
+                await conn`
                     INSERT INTO schema_migrations (version, name)
                     VALUES (${migration.version}, ${migration.name})
                 `;
-            });
+                await conn.unsafe('COMMIT');
+            } catch (err) {
+                await conn.unsafe('ROLLBACK').catch(() => undefined);
+                throw err;
+            }
         }
     } finally {
         await conn`SELECT pg_advisory_unlock(${MIGRATION_LOCK_KEY})`.catch(() => undefined);
