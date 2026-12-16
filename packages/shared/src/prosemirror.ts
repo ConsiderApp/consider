@@ -26,6 +26,10 @@ export function extractPlainText(doc: unknown): string {
             parts.push(n.text);
         } else if (n.type === 'entityMention' && typeof n.attrs?.label === 'string') {
             parts.push(n.attrs.label);
+        } else if (n.type === 'inlineDate' && typeof n.attrs?.date === 'string') {
+            parts.push(n.attrs.date);
+        } else if (n.type === 'inlineMath' && typeof n.attrs?.formula === 'string') {
+            parts.push(n.attrs.formula);
         }
         if (Array.isArray(n.content)) {
             for (const child of n.content) {
@@ -75,6 +79,12 @@ function renderInline(nodes?: PMNode[]): string {
                 const label = String(n.attrs?.label ?? '');
                 const prefix = n.attrs?.entityType === 'issue' ? '#' : '@';
                 return `${prefix}${label}`;
+            }
+            if (n.type === 'inlineDate') {
+                return String(n.attrs?.date ?? '');
+            }
+            if (n.type === 'inlineMath') {
+                return `$${String(n.attrs?.formula ?? '')}$`;
             }
             if (n.type === 'image') {
                 const alt = String(n.attrs?.alt ?? '');
@@ -147,6 +157,8 @@ function renderBlock(node: PMNode, indent = ''): string {
                 .join('\n');
         case 'image':
             return `![${String(node.attrs?.alt ?? '')}](${String(node.attrs?.src ?? '')})`;
+        case 'videoBlock':
+            return `[video](${String(node.attrs?.src ?? '')})`;
         case 'table': {
             const rows = node.content ?? [];
             const lines = rows.map((row) => {

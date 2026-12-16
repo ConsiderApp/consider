@@ -6,7 +6,6 @@ import type {
     ProseMirrorDoc,
     SearchHitDto
 } from '@consider/shared';
-import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
 import Image from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -23,23 +22,30 @@ import {
     AlertTriangle,
     ArrowDown,
     ArrowUp,
+    AtSign,
+    Calendar,
     CheckSquare,
     ChevronRight,
     Code,
     FilePlus2,
     FileText,
+    Film,
     GripVertical,
     Heading1,
     Heading2,
     Heading3,
+    Heading4,
     Image as ImageIcon,
     Info,
+    Link2,
     List,
     ListOrdered,
     Minus,
     OctagonAlert,
     Plus,
     Quote,
+    Sigma,
+    Smile,
     SquarePlus,
     Table as TableIcon,
     Trash2,
@@ -51,13 +57,17 @@ import { useI18n } from '../../i18n/index.js';
 import { apiRequest } from '../../lib/apiClient.js';
 import { BlockReorderExtension } from './extensions/BlockReorderExtension.js';
 import { CalloutNode } from './extensions/CalloutNode.js';
+import { ConsiderCodeBlock } from './extensions/CodeBlockNode.js';
 import { EntityMentionNode } from './extensions/EntityMentionNode.js';
+import { InlineDateNode } from './extensions/InlineDateNode.js';
+import { InlineMathNode } from './extensions/InlineMathNode.js';
 import { IssueEmbedNode } from './extensions/IssueEmbedNode.js';
 import {
     ToggleBlockNode,
     ToggleContentNode,
     ToggleSummaryNode
 } from './extensions/ToggleBlockNode.js';
+import { parseVideoSource, VideoNode } from './extensions/VideoNode.js';
 import {
     getTrailingEmptyTrimRange,
     trimTrailingEmptyBlocksJson
@@ -66,6 +76,16 @@ import {
 const lowlight = createLowlight(common);
 const BLOCK_DRAG_MIME = 'application/x-consider-block';
 const EMPTY_COLLABORATORS: DocPresenceUserDto[] = [];
+
+const QUICK_EMOJIS = [
+    '😀', '😊', '😂', '🤔', '🙌', '👍', '👏', '🔥',
+    '✅', '❌', '⚠️', '💡', '📌', '📝', '📎', '🚀',
+    '🎯', '⚡', '🛠️', '🐛', '🔒', '🔑', '📊', '📅',
+    '💬', '📢', '🎉', '❤️', '⭐', '👀', '🙏', '✨',
+    '➡️', '⬆️', '⬇️', '🔄', '1️⃣', '2️⃣', '3️⃣', '4️⃣'
+] as const;
+
+type SlashCategory = 'basic' | 'media' | 'inline';
 
 interface SlashState {
     open: boolean;
@@ -79,6 +99,7 @@ interface SlashState {
 interface MentionState {
     open: boolean;
     trigger: '#' | '@';
+    searchType?: 'issue' | 'mention' | 'doc' | 'user';
     query: string;
     from: number;
     to: number;
@@ -173,6 +194,16 @@ const BlockEditor = ({
     const [inlinePageOpen, setInlinePageOpen] = useState(false);
     const [inlinePageTitle, setInlinePageTitle] = useState('');
     const [creatingPage, setCreatingPage] = useState(false);
+    const [inlineVideoOpen, setInlineVideoOpen] = useState(false);
+    const [inlineVideoUrl, setInlineVideoUrl] = useState('');
+    const [inlineVideoError, setInlineVideoError] = useState(false);
+    const [inlineMathOpen, setInlineMathOpen] = useState(false);
+    const [inlineMathFormula, setInlineMathFormula] = useState('');
+    const [emojiPicker, setEmojiPicker] = useState<{ open: boolean; top: number; left: number }>({
+        open: false,
+        top: 0,
+        left: 0
+    });
     const [selectionBar, setSelectionBar] = useState<{ open: boolean; top: number; left: number }>({
         open: false,
         top: 0,
@@ -323,9 +354,9 @@ const BlockEditor = ({
             extensions: [
                 StarterKit.configure({
                     codeBlock: false,
-                    heading: { levels: [1, 2, 3] }
+                    heading: { levels: [1, 2, 3, 4] }
                 }),
-                CodeBlockLowlight.configure({ lowlight }),
+                ConsiderCodeBlock.configure({ lowlight, defaultLanguage: 'plaintext' }),
                 Placeholder.configure({
                     placeholder: t('editor.placeholder')
                 }),
@@ -336,6 +367,7 @@ const BlockEditor = ({
                 TableHeader,
                 TableCell,
                 Image.configure({ inline: false }),
+                VideoNode,
                 Link.configure({ openOnClick: false, autolink: true }),
                 CalloutNode,
                 ToggleBlockNode,
@@ -343,6 +375,8 @@ const BlockEditor = ({
                 ToggleContentNode,
                 IssueEmbedNode.configure({ workspaceId }),
                 EntityMentionNode,
+                InlineDateNode,
+                InlineMathNode,
                 BlockReorderExtension
             ],
             content: initialContent,
@@ -498,7 +532,7 @@ const BlockEditor = ({
         if (!mention.open || !workspaceId) {
             return;
         }
-        const targetType = mention.trigger === '#' ? 'issue' : 'mention';
+        const targetType = mention.searchType ?? (mention.trigger === '#' ? 'issue' : 'mention');
         const timer = window.setTimeout(() => {
             const params = new URLSearchParams({ q: mention.query, type: targetType });
             apiRequest<SearchHitDto[]>(`/api/v1/w/${workspaceId}/search?${params.toString()}`)
@@ -509,7 +543,7 @@ const BlockEditor = ({
                 .catch(() => setMentionHits([]));
         }, 120);
         return () => window.clearTimeout(timer);
-    }, [mention.open, mention.query, mention.trigger, workspaceId]);
+    }, [mention.open, mention.query, mention.searchType, mention.trigger, workspaceId]);
 
     const getTopLevelRange = useCallback(
         (index: number): { start: number; end: number } | null => {
@@ -678,40 +712,40 @@ const BlockEditor = ({
         }
     };
 
+    const closeInlinePrompts = useCallback(() => {
+        setInlinePageOpen(false);
+        setInlineIssueOpen(false);
+        setInlineVideoOpen(false);
+        setInlineMathOpen(false);
+        setEmojiPicker((prev) => (prev.open ? { ...prev, open: false } : prev));
+    }, []);
+
+    const openScopedMention = useCallback(
+        (ed: Editor, searchType: 'doc' | 'user') => {
+            closeInlinePrompts();
+            const pos = ed.state.selection.from;
+            const coords = ed.view.coordsAtPos(pos);
+            setMention({
+                open: true,
+                trigger: '@',
+                searchType,
+                query: '',
+                from: pos,
+                to: pos,
+                top: coords.bottom + 6,
+                left: Math.min(coords.left, window.innerWidth - 280)
+            });
+            setMentionIdx(0);
+        },
+        [closeInlinePrompts]
+    );
+
     const blockCommands = useMemo(
         () => [
-            ...(onSubPageCreated
-                ? [
-                      {
-                          id: 'sub-page',
-                          label: t('editor.blocks.subPage'),
-                          keywords: 'page subpage doc document link 페이지 하위 문서 생성 연결',
-                          icon: FilePlus2,
-                          run: () => {
-                              setInlineIssueOpen(false);
-                              setInlinePageTitle('');
-                              setInlinePageOpen(true);
-                          }
-                      }
-                  ]
-                : []),
-            ...(enableIssueIntegration
-                ? [
-                      {
-                          id: 'issue-embed',
-                          label: t('editor.blocks.issueEmbed'),
-                          keywords: 'issue task ticket 이슈 생성 임베드',
-                          icon: SquarePlus,
-                          run: () => {
-                              setInlinePageOpen(false);
-                              setInlineIssueTitle('');
-                              setInlineIssueOpen(true);
-                          }
-                      }
-                  ]
-                : []),
+            // 기본 블록
             {
                 id: 'paragraph',
+                category: 'basic' as SlashCategory,
                 label: t('editor.blocks.paragraph'),
                 keywords: 'text paragraph 본문 텍스트',
                 icon: Type,
@@ -719,6 +753,7 @@ const BlockEditor = ({
             },
             {
                 id: 'h1',
+                category: 'basic' as SlashCategory,
                 label: t('editor.blocks.h1'),
                 keywords: 'h1 heading 1 제목',
                 icon: Heading1,
@@ -726,6 +761,7 @@ const BlockEditor = ({
             },
             {
                 id: 'h2',
+                category: 'basic' as SlashCategory,
                 label: t('editor.blocks.h2'),
                 keywords: 'h2 heading 2 제목',
                 icon: Heading2,
@@ -733,41 +769,71 @@ const BlockEditor = ({
             },
             {
                 id: 'h3',
+                category: 'basic' as SlashCategory,
                 label: t('editor.blocks.h3'),
                 keywords: 'h3 heading 3 제목',
                 icon: Heading3,
                 run: (ed: Editor) => ed.chain().focus().setHeading({ level: 3 }).run()
             },
             {
+                id: 'h4',
+                category: 'basic' as SlashCategory,
+                label: t('editor.blocks.h4'),
+                keywords: 'h4 heading 4 제목',
+                icon: Heading4,
+                run: (ed: Editor) => ed.chain().focus().setHeading({ level: 4 }).run()
+            },
+            {
                 id: 'bullet',
+                category: 'basic' as SlashCategory,
                 label: t('editor.blocks.bulletList'),
-                keywords: 'bullet list ul 목록 글머리',
+                keywords: 'bullet list ul 목록 글머리 기호',
                 icon: List,
                 run: (ed: Editor) => ed.chain().focus().toggleBulletList().run()
             },
             {
                 id: 'ordered',
+                category: 'basic' as SlashCategory,
                 label: t('editor.blocks.orderedList'),
-                keywords: 'ordered numbered list ol 번호',
+                keywords: 'ordered numbered list ol 번호 목록',
                 icon: ListOrdered,
                 run: (ed: Editor) => ed.chain().focus().toggleOrderedList().run()
             },
             {
                 id: 'task',
+                category: 'basic' as SlashCategory,
                 label: t('editor.blocks.taskList'),
                 keywords: 'todo task checklist 체크리스트 할일',
                 icon: CheckSquare,
                 run: (ed: Editor) => ed.chain().focus().toggleTaskList().run()
             },
+            ...(onSubPageCreated
+                ? [
+                      {
+                          id: 'sub-page',
+                          category: 'basic' as SlashCategory,
+                          label: t('editor.blocks.subPage'),
+                          keywords: 'page subpage doc document 페이지 하위 문서 생성',
+                          icon: FilePlus2,
+                          run: () => {
+                              closeInlinePrompts();
+                              setInlinePageTitle('');
+                              setInlinePageOpen(true);
+                          }
+                      }
+                  ]
+                : []),
             {
-                id: 'quote',
-                label: t('editor.blocks.blockquote'),
-                keywords: 'quote blockquote 인용',
-                icon: Quote,
-                run: (ed: Editor) => ed.chain().focus().toggleBlockquote().run()
+                id: 'toggle',
+                category: 'basic' as SlashCategory,
+                label: t('editor.blocks.toggle'),
+                keywords: 'toggle details collapse 토글 접기',
+                icon: ChevronRight,
+                run: (ed: Editor) => ed.chain().focus().insertToggleBlock().run()
             },
             {
                 id: 'callout-info',
+                category: 'basic' as SlashCategory,
                 label: t('editor.blocks.calloutInfo'),
                 keywords: 'callout info note 콜아웃 안내',
                 icon: Info,
@@ -775,6 +841,7 @@ const BlockEditor = ({
             },
             {
                 id: 'callout-warn',
+                category: 'basic' as SlashCategory,
                 label: t('editor.blocks.calloutWarn'),
                 keywords: 'callout warn warning 콜아웃 주의',
                 icon: AlertTriangle,
@@ -782,20 +849,23 @@ const BlockEditor = ({
             },
             {
                 id: 'callout-danger',
+                category: 'basic' as SlashCategory,
                 label: t('editor.blocks.calloutDanger'),
                 keywords: 'callout danger error 콜아웃 경고',
                 icon: OctagonAlert,
                 run: (ed: Editor) => ed.chain().focus().setCallout('danger').run()
             },
             {
-                id: 'code',
-                label: t('editor.blocks.codeBlock'),
-                keywords: 'code block snippet 코드',
-                icon: Code,
-                run: (ed: Editor) => ed.chain().focus().toggleCodeBlock().run()
+                id: 'quote',
+                category: 'basic' as SlashCategory,
+                label: t('editor.blocks.blockquote'),
+                keywords: 'quote blockquote 인용',
+                icon: Quote,
+                run: (ed: Editor) => ed.chain().focus().toggleBlockquote().run()
             },
             {
                 id: 'table',
+                category: 'basic' as SlashCategory,
                 label: t('editor.blocks.table'),
                 keywords: 'table grid 표',
                 icon: TableIcon,
@@ -803,30 +873,117 @@ const BlockEditor = ({
                     ed.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
             },
             {
-                id: 'toggle',
-                label: t('editor.blocks.toggle'),
-                keywords: 'toggle details collapse 토글 접기',
-                icon: ChevronRight,
-                run: (ed: Editor) => ed.chain().focus().insertToggleBlock().run()
-            },
-            {
                 id: 'divider',
+                category: 'basic' as SlashCategory,
                 label: t('editor.blocks.divider'),
                 keywords: 'divider hr line 구분선',
                 icon: Minus,
                 run: (ed: Editor) => ed.chain().focus().setHorizontalRule().run()
             },
             {
+                id: 'code',
+                category: 'basic' as SlashCategory,
+                label: t('editor.blocks.codeBlock'),
+                keywords: 'code block snippet java python bash 코드 블록',
+                icon: Code,
+                run: (ed: Editor) => ed.chain().focus().toggleCodeBlock().run()
+            },
+            // 미디어
+            {
                 id: 'image',
+                category: 'media' as SlashCategory,
                 label: t('editor.blocks.image'),
                 keywords: 'image photo upload 이미지 사진',
                 icon: ImageIcon,
                 run: () => {
+                    closeInlinePrompts();
                     fileInputRef.current?.click();
+                }
+            },
+            {
+                id: 'video',
+                category: 'media' as SlashCategory,
+                label: t('editor.blocks.video'),
+                keywords: 'video youtube vimeo mp4 동영상 영상 비디오',
+                icon: Film,
+                run: () => {
+                    closeInlinePrompts();
+                    setInlineVideoUrl('');
+                    setInlineVideoError(false);
+                    setInlineVideoOpen(true);
+                }
+            },
+            // 인라인 및 링크
+            {
+                id: 'page-link',
+                category: 'inline' as SlashCategory,
+                label: t('editor.blocks.pageLink'),
+                keywords: 'link page doc reference 페이지 링크 문서 연결',
+                icon: Link2,
+                run: (ed: Editor) => openScopedMention(ed, 'doc')
+            },
+            {
+                id: 'mention-user',
+                category: 'inline' as SlashCategory,
+                label: t('editor.blocks.mentionUser'),
+                keywords: 'mention user member person @ 사용자 멤버 멘션',
+                icon: AtSign,
+                run: (ed: Editor) => openScopedMention(ed, 'user')
+            },
+            ...(enableIssueIntegration
+                ? [
+                      {
+                          id: 'issue-embed',
+                          category: 'inline' as SlashCategory,
+                          label: t('editor.blocks.issueEmbed'),
+                          keywords: 'issue task ticket 이슈 생성 임베드',
+                          icon: SquarePlus,
+                          run: () => {
+                              closeInlinePrompts();
+                              setInlineIssueTitle('');
+                              setInlineIssueOpen(true);
+                          }
+                      }
+                  ]
+                : []),
+            {
+                id: 'date',
+                category: 'inline' as SlashCategory,
+                label: t('editor.blocks.date'),
+                keywords: 'date today calendar 날짜 오늘 달력',
+                icon: Calendar,
+                run: (ed: Editor) => ed.chain().focus().insertInlineDate().run()
+            },
+            {
+                id: 'emoji',
+                category: 'inline' as SlashCategory,
+                label: t('editor.blocks.emoji'),
+                keywords: 'emoji icon smile 이모지 이모티콘',
+                icon: Smile,
+                run: (ed: Editor) => {
+                    closeInlinePrompts();
+                    const coords = ed.view.coordsAtPos(ed.state.selection.from);
+                    setEmojiPicker({
+                        open: true,
+                        top: Math.min(coords.bottom + 6, window.innerHeight - 230),
+                        left: Math.min(coords.left, window.innerWidth - 280)
+                    });
+                }
+            },
+            {
+                id: 'inline-math',
+                category: 'inline' as SlashCategory,
+                label: t('editor.blocks.inlineMath'),
+                keywords: 'math equation formula latex katex 수학 공식 수식',
+                icon: Sigma,
+                run: () => {
+                    closeInlinePrompts();
+                    setInlineMathFormula('');
+                    setInlineMathOpen(true);
                 }
             }
         ],
-        [enableIssueIntegration, onSubPageCreated, t]
+        [closeInlinePrompts, enableIssueIntegration, onSubPageCreated, openScopedMention, t]
     );
 
     const filteredCommands = useMemo(() => {
@@ -976,6 +1133,30 @@ const BlockEditor = ({
         } finally {
             setCreatingPage(false);
         }
+    };
+
+    const handleInsertVideo = (e: FormEvent) => {
+        e.preventDefault();
+        if (!editor) return;
+        const parsed = parseVideoSource(inlineVideoUrl);
+        if (!parsed) {
+            setInlineVideoError(true);
+            return;
+        }
+        editor.chain().focus().insertVideoBlock(inlineVideoUrl.trim()).run();
+        setInlineVideoOpen(false);
+        setInlineVideoUrl('');
+        setInlineVideoError(false);
+    };
+
+    const handleInsertMath = (e: FormEvent) => {
+        e.preventDefault();
+        if (!editor) return;
+        const trimmed = inlineMathFormula.trim();
+        if (!trimmed) return;
+        editor.chain().focus().insertInlineMath(trimmed).run();
+        setInlineMathOpen(false);
+        setInlineMathFormula('');
     };
 
     const handleCreateInlineIssue = async (e: FormEvent) => {
@@ -1296,6 +1477,80 @@ const BlockEditor = ({
                 </form>
             ) : null}
 
+            {inlineVideoOpen ? (
+                <form
+                    onSubmit={handleInsertVideo}
+                    className="mb-3 flex flex-wrap items-center gap-2 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5"
+                >
+                    <Film size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent)]" />
+                    <input
+                        autoFocus
+                        type="url"
+                        value={inlineVideoUrl}
+                        onChange={(e) => {
+                            setInlineVideoUrl(e.target.value);
+                            setInlineVideoError(false);
+                        }}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Escape') setInlineVideoOpen(false);
+                        }}
+                        placeholder={t('editor.videoUrlPrompt')}
+                        className="h-8 min-w-[220px] flex-1 bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                    />
+                    <button
+                        type="submit"
+                        className="h-7 cursor-pointer rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-fg)]"
+                    >
+                        {t('editor.insert')}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setInlineVideoOpen(false)}
+                        className="h-7 cursor-pointer rounded-[6px] px-2 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                        {t('common.cancel')}
+                    </button>
+                    {inlineVideoError ? (
+                        <span className="w-full text-[11px] text-[var(--negative)]">
+                            {t('editor.invalidVideoUrl')}
+                        </span>
+                    ) : null}
+                </form>
+            ) : null}
+
+            {inlineMathOpen ? (
+                <form
+                    onSubmit={handleInsertMath}
+                    className="mb-3 flex items-center gap-2 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5"
+                >
+                    <Sigma size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent)]" />
+                    <input
+                        autoFocus
+                        type="text"
+                        value={inlineMathFormula}
+                        onChange={(e) => setInlineMathFormula(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Escape') setInlineMathOpen(false);
+                        }}
+                        placeholder={t('editor.mathFormulaPrompt')}
+                        className="font-mono-tabular h-8 flex-1 bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                    />
+                    <button
+                        type="submit"
+                        className="h-7 cursor-pointer rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-fg)]"
+                    >
+                        {t('editor.insert')}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setInlineMathOpen(false)}
+                        className="h-7 cursor-pointer rounded-[6px] px-2 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                        {t('common.cancel')}
+                    </button>
+                </form>
+            ) : null}
+
             {inlineIssueOpen ? (
                 <form
                     onSubmit={handleCreateInlineIssue}
@@ -1331,8 +1586,11 @@ const BlockEditor = ({
 
             {slash.open ? (
                 <div
-                    style={{ top: slash.top, left: slash.left }}
-                    className="fixed z-50 max-h-[300px] w-[240px] overflow-y-auto rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1.5"
+                    style={{
+                        top: Math.min(slash.top, window.innerHeight - 360),
+                        left: slash.left
+                    }}
+                    className="fixed z-50 max-h-[340px] w-[256px] overflow-y-auto rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1.5"
                     role="listbox"
                 >
                     {filteredCommands.length === 0 ? (
@@ -1343,33 +1601,81 @@ const BlockEditor = ({
                         filteredCommands.map((cmd, idx) => {
                             const Icon = cmd.icon;
                             const isActive = idx === slashIdx;
+                            const prevCategory = idx > 0 ? filteredCommands[idx - 1]?.category : null;
+                            const showCategoryHeader = cmd.category !== prevCategory;
                             return (
-                                <button
-                                    key={cmd.id}
-                                    type="button"
-                                    role="option"
-                                    aria-selected={isActive}
-                                    onMouseEnter={() => setSlashIdx(idx)}
-                                    onMouseDown={(e) => {
-                                        e.preventDefault();
-                                        runSlashCommand(idx);
-                                    }}
-                                    className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[13px] ${
-                                        isActive
-                                            ? 'bg-[var(--bg-raised)] text-[var(--text-primary)]'
-                                            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-raised)]'
-                                    }`}
-                                >
-                                    <Icon
-                                        size={15}
-                                        strokeWidth={1.5}
-                                        className="shrink-0 text-[var(--text-muted)]"
-                                    />
-                                    <span className="truncate">{cmd.label}</span>
-                                </button>
+                                <div key={cmd.id}>
+                                    {showCategoryHeader ? (
+                                        <div
+                                            className={`px-2 py-1 text-[10px] font-medium tracking-[0.03em] text-[var(--text-muted)] ${
+                                                idx > 0
+                                                    ? 'mt-1.5 border-t border-[var(--border-hairline)] pt-2'
+                                                    : ''
+                                            }`}
+                                        >
+                                            {t(`editor.categories.${cmd.category}`)}
+                                        </div>
+                                    ) : null}
+                                    <button
+                                        type="button"
+                                        role="option"
+                                        aria-selected={isActive}
+                                        onMouseEnter={() => setSlashIdx(idx)}
+                                        onMouseDown={(e) => {
+                                            e.preventDefault();
+                                            runSlashCommand(idx);
+                                        }}
+                                        className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[13px] ${
+                                            isActive
+                                                ? 'bg-[var(--bg-raised)] text-[var(--text-primary)]'
+                                                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-raised)]'
+                                        }`}
+                                    >
+                                        <Icon
+                                            size={15}
+                                            strokeWidth={1.5}
+                                            className="shrink-0 text-[var(--text-muted)]"
+                                        />
+                                        <span className="truncate">{cmd.label}</span>
+                                    </button>
+                                </div>
                             );
                         })
                     )}
+                </div>
+            ) : null}
+
+            {emojiPicker.open ? (
+                <div
+                    style={{ top: emojiPicker.top, left: emojiPicker.left }}
+                    onMouseDown={(e) => e.preventDefault()}
+                    className="fixed z-50 w-[264px] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2"
+                >
+                    <div className="mb-1.5 flex items-center justify-between px-1 text-[11px] font-medium text-[var(--text-muted)]">
+                        <span>{t('editor.blocks.emoji')}</span>
+                        <button
+                            type="button"
+                            onClick={() => setEmojiPicker((p) => ({ ...p, open: false }))}
+                            className="cursor-pointer text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        >
+                            {t('common.cancel')}
+                        </button>
+                    </div>
+                    <div className="grid grid-cols-8 gap-1">
+                        {QUICK_EMOJIS.map((emoji) => (
+                            <button
+                                key={emoji}
+                                type="button"
+                                onClick={() => {
+                                    editor?.chain().focus().insertContent(emoji).run();
+                                    setEmojiPicker((p) => ({ ...p, open: false }));
+                                }}
+                                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[16px] hover:bg-[var(--bg-raised)]"
+                            >
+                                {emoji}
+                            </button>
+                        ))}
+                    </div>
                 </div>
             ) : null}
 

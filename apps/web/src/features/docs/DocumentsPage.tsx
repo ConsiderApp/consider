@@ -672,7 +672,7 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
         const container = editorScrollRef.current;
         if (!container) return;
         const headingEls = container.querySelectorAll(
-            '.ProseMirror h1, .ProseMirror h2, .ProseMirror h3'
+            '.ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror h4'
         );
         const target = headingEls[headingIndex];
         if (target instanceof HTMLElement) {

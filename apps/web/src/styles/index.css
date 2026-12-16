@@ -20,6 +20,14 @@
     --btn-primary-fg: #141415;
     --scrollbar-thumb: rgba(237, 237, 237, 0.14);
     --scrollbar-thumb-hover: rgba(237, 237, 237, 0.28);
+    --syntax-keyword: #c678dd;
+    --syntax-string: #98c379;
+    --syntax-number: #d19a66;
+    --syntax-comment: #6e7681;
+    --syntax-func: #61afef;
+    --syntax-type: #e5c07b;
+    --syntax-attr: #56b6c2;
+    --syntax-var: #e06c75;
     --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -42,6 +50,14 @@
     --btn-primary-fg: #ffffff;
     --scrollbar-thumb: rgba(23, 23, 23, 0.16);
     --scrollbar-thumb-hover: rgba(23, 23, 23, 0.32);
+    --syntax-keyword: #9333ea;
+    --syntax-string: #15803d;
+    --syntax-number: #c2410c;
+    --syntax-comment: #6b7280;
+    --syntax-func: #2563eb;
+    --syntax-type: #b45309;
+    --syntax-attr: #0e7490;
+    --syntax-var: #dc2626;
     --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -157,6 +173,14 @@ select:focus-visible {
     font-weight: 500;
     line-height: 1.4;
     margin-top: 1rem;
+}
+
+.consider-editor .ProseMirror h4 {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.45;
+    margin-top: 0.85rem;
+    color: var(--text-secondary);
 }
 
 .consider-editor .ProseMirror ul {
@@ -293,5 +317,62 @@ select:focus-visible {
     color: var(--accent);
     text-decoration: underline;
     text-underline-offset: 2px;
+}
+
+/* 코드 블록 문법 강조 (lowlight / highlight.js 토큰) */
+.consider-editor .hljs-comment,
+.consider-editor .hljs-quote {
+    color: var(--syntax-comment);
+    font-style: italic;
+}
+
+.consider-editor .hljs-keyword,
+.consider-editor .hljs-selector-tag,
+.consider-editor .hljs-doctag,
+.consider-editor .hljs-meta-keyword {
+    color: var(--syntax-keyword);
+}
+
+.consider-editor .hljs-string,
+.consider-editor .hljs-regexp,
+.consider-editor .hljs-addition,
+.consider-editor .hljs-template-tag {
+    color: var(--syntax-string);
+}
+
+.consider-editor .hljs-number,
+.consider-editor .hljs-literal,
+.consider-editor .hljs-symbol,
+.consider-editor .hljs-bullet {
+    color: var(--syntax-number);
+}
+
+.consider-editor .hljs-title,
+.consider-editor .hljs-section,
+.consider-editor .hljs-title\.function_,
+.consider-editor .hljs-function .hljs-title {
+    color: var(--syntax-func);
+}
+
+.consider-editor .hljs-type,
+.consider-editor .hljs-built_in,
+.consider-editor .hljs-class .hljs-title,
+.consider-editor .hljs-title\.class_ {
+    color: var(--syntax-type);
+}
+
+.consider-editor .hljs-attr,
+.consider-editor .hljs-attribute,
+.consider-editor .hljs-meta,
+.consider-editor .hljs-property {
+    color: var(--syntax-attr);
+}
+
+.consider-editor .hljs-variable,
+.consider-editor .hljs-template-variable,
+.consider-editor .hljs-tag,
+.consider-editor .hljs-name,
+.consider-editor .hljs-deletion {
+    color: var(--syntax-var);
 }
 
