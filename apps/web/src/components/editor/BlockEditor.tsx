@@ -371,6 +371,20 @@ const BlockEditor = ({
                 pruneTrailingEmptyBlocks(ed, false);
                 detectTriggers(ed);
                 syncGutterToSelection(ed);
+                const wrapper = containerRef.current;
+                if (ed.isFocused && wrapper && onPointerMoveRef.current) {
+                    try {
+                        const coords = ed.view.coordsAtPos(ed.state.selection.from);
+                        const wRect = wrapper.getBoundingClientRect();
+                        onPointerMoveRef.current(
+                            Math.round(coords.left - wRect.left),
+                            Math.round(coords.top - wRect.top),
+                            true
+                        );
+                    } catch {
+                        // ignore transient pos lookup errors
+                    }
+                }
             },
             onBlur: ({ editor: ed }) => {
                 pruneTrailingEmptyBlocks(ed, true);
@@ -1064,7 +1078,7 @@ const BlockEditor = ({
             }}
             className="consider-editor relative -ml-6 pl-[72px]"
         >
-            {/* 다른 협업자의 실시간 마우스 포인터/커서 위치 + 색상 이름 태그 */}
+            {/* 다른 협업자의 실시간 커서: 입력 중엔 텍스트 캐럿 바, 이동 중엔 마우스 포인터 */}
             {remoteCollaborators.map((collab) =>
                 collab.cursorX !== null && collab.cursorY !== null ? (
                     <div
@@ -1074,31 +1088,45 @@ const BlockEditor = ({
                         }}
                         className="pointer-events-none absolute top-0 left-0 z-30 transition-transform duration-100 ease-out"
                     >
-                        <svg
-                            width="14"
-                            height="16"
-                            viewBox="0 0 14 16"
-                            fill="none"
-                            aria-hidden="true"
-                            className="drop-shadow-xs"
-                        >
-                            <path
-                                d="M1 1L12.5 7.2L7.1 8.9L5.2 14.5L1 1Z"
-                                fill={collab.color}
-                                stroke="#ffffff"
-                                strokeWidth="1.2"
-                                strokeLinejoin="round"
-                            />
-                        </svg>
-                        <span
-                            style={{ backgroundColor: collab.color }}
-                            className="ml-3 -mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium whitespace-nowrap text-white shadow-xs"
-                        >
-                            {collab.isTyping ? (
-                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
-                            ) : null}
-                            {collab.name}
-                        </span>
+                        {collab.isTyping ? (
+                            <div className="relative">
+                                <span
+                                    style={{ backgroundColor: collab.color }}
+                                    className="absolute -top-4 left-0 inline-flex items-center rounded-[4px] rounded-bl-none px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap text-white shadow-xs"
+                                >
+                                    {collab.name}
+                                </span>
+                                <div
+                                    style={{ backgroundColor: collab.color }}
+                                    className="h-[20px] w-[2px] animate-pulse rounded-full"
+                                />
+                            </div>
+                        ) : (
+                            <>
+                                <svg
+                                    width="14"
+                                    height="16"
+                                    viewBox="0 0 14 16"
+                                    fill="none"
+                                    aria-hidden="true"
+                                    className="drop-shadow-xs"
+                                >
+                                    <path
+                                        d="M1 1L12.5 7.2L7.1 8.9L5.2 14.5L1 1Z"
+                                        fill={collab.color}
+                                        stroke="#ffffff"
+                                        strokeWidth="1.2"
+                                        strokeLinejoin="round"
+                                    />
+                                </svg>
+                                <span
+                                    style={{ backgroundColor: collab.color }}
+                                    className="ml-3 -mt-1 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium whitespace-nowrap text-white shadow-xs"
+                                >
+                                    {collab.name}
+                                </span>
+                            </>
+                        )}
                     </div>
                 ) : null
             )}
