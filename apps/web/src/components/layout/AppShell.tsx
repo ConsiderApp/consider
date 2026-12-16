@@ -1,6 +1,12 @@
-import type { NotificationDto, SessionUserDto, WorkspaceSummaryDto } from '@consider/shared';
+import type {
+    NotificationDto,
+    SessionUserDto,
+    UpdateInfoDto,
+    WorkspaceSummaryDto
+} from '@consider/shared';
 import { useQuery } from '@tanstack/react-query';
 import {
+    ArrowUpRight,
     CheckSquare,
     FileText,
     Globe,
@@ -10,9 +16,10 @@ import {
     PanelLeft,
     Search,
     Settings,
-    Sun
+    Sun,
+    X
 } from 'lucide-react';
-import { type ReactNode, useCallback } from 'react';
+import { type ReactNode, useCallback, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useI18n } from '../../i18n/index.js';
 import { apiRequest } from '../../lib/apiClient.js';
@@ -26,6 +33,7 @@ interface AppShellProps {
     user: SessionUserDto;
     workspaces: WorkspaceSummaryDto[];
     activeWorkspace: WorkspaceSummaryDto | null;
+    updateInfo: UpdateInfoDto | null;
     onSignOut: () => void;
     children: ReactNode;
 }
@@ -34,10 +42,12 @@ const AppShell = ({
     user,
     workspaces,
     activeWorkspace,
+    updateInfo,
     onSignOut,
     children
 }: AppShellProps) => {
     const { t, locale, setLocale } = useI18n();
+    const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
     const {
         theme,
         toggleTheme,
@@ -259,6 +269,36 @@ const AppShell = ({
             )}
 
             <div className="flex min-w-0 flex-1 flex-col gap-2">
+                {updateInfo && dismissedVersion !== updateInfo.latestVersion ? (
+                    <div className="flex items-center justify-between gap-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2 text-[12px] text-[var(--text-secondary)]">
+                        <span className="truncate">
+                            {t('common.updateAvailable')}{' '}
+                            <span className="font-mono-tabular font-medium text-[var(--text-primary)]">
+                                v{updateInfo.currentVersion} → v{updateInfo.latestVersion}
+                            </span>
+                        </span>
+                        <div className="flex shrink-0 items-center gap-2">
+                            <a
+                                href={updateInfo.releaseUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline"
+                            >
+                                {t('common.viewRelease')}
+                                <ArrowUpRight size={13} strokeWidth={1.5} />
+                            </a>
+                            <button
+                                type="button"
+                                onClick={() => setDismissedVersion(updateInfo.latestVersion)}
+                                aria-label={t('common.dismiss')}
+                                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                            >
+                                <X size={13} strokeWidth={1.5} />
+                            </button>
+                        </div>
+                    </div>
+                ) : null}
+
                 {user.mustChangePassword ? (
                     <div className="flex items-center justify-between rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2 text-[13px] text-[var(--text-secondary)]">
                         <span>{t('auth.mustChangeBanner')}</span>

@@ -64,6 +64,22 @@ consider.example.com {
 
 ## 운영 가이드
 
+### 서버 업데이트
+
+DB(`pg_data`)와 업로드 파일(`uploads_data`)은 Docker 볼륨에 분리되어 있으며, 새 버전 기동 시 `schema_migrations` 테이블을 기준으로 미적용 DB 마이그레이션이 자동 실행됩니다.
+
+```bash
+# 1. (권장) 업데이트 전 백업
+sh scripts/backup.sh
+
+# 2. 최신 이미지 받기 및 앱 컨테이너 교체 (데이터 유지)
+docker compose -f docker/docker-compose.yml pull
+docker compose -f docker/docker-compose.yml up -d
+```
+
+- **특정 버전 고정 운영**: `.env`에 `CONSIDER_IMAGE=ghcr.io/considerapp/consider:0.1.0`처럼 태그를 지정하고 올릴 때만 버전을 변경하세요.
+- **새 버전 알림**: 서버는 시작 시 및 12시간마다 GitHub Releases를 확인해 새 버전이 있으면 서버 로그와 관리자 상단 배너로 알려줍니다(폐쇄망 환경에서는 `.env`에 `CHECK_UPDATES=false` 설정).
+
 ### 백업 및 복원
 
 ```bash

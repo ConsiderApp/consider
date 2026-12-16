@@ -64,6 +64,22 @@ If your server sits behind NAT without port forwarding, Cloudflare Tunnel (`clou
 
 ## Operations
 
+### Updating
+
+Database state (`pg_data`) and uploaded files (`uploads_data`) live in dedicated Docker volumes. On startup, Consider automatically runs any pending versioned SQL migrations tracked in `schema_migrations`.
+
+```bash
+# 1. (Recommended) Create a backup before updating
+sh scripts/backup.sh
+
+# 2. Pull the latest image and recreate the app container (data preserved)
+docker compose -f docker/docker-compose.yml pull
+docker compose -f docker/docker-compose.yml up -d
+```
+
+- **Pinning a specific version**: Set `CONSIDER_IMAGE=ghcr.io/considerapp/consider:0.1.0` in `.env` and bump the tag whenever you are ready to upgrade.
+- **Update notifications**: Consider checks GitHub Releases on startup and every 12 hours, logging a notice and displaying a dismissible banner to workspace admins when a newer stable release is out. Set `CHECK_UPDATES=false` in `.env` for air-gapped servers.
+
 ### Backup & Restore
 
 ```bash

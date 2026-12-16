@@ -17,7 +17,10 @@
     "continue": "Continue",
     "retry": "Retry",
     "serverUnreachable": "Could not reach the server. Check that Consider and PostgreSQL are running.",
-    "unexpectedError": "Something went wrong while rendering this view."
+    "unexpectedError": "Something went wrong while rendering this view.",
+    "updateAvailable": "A new version of Consider is available",
+    "viewRelease": "View release",
+    "dismiss": "Dismiss"
   },
   "nav": {
     "inbox": "Inbox",

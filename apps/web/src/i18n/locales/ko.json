@@ -17,7 +17,10 @@
     "continue": "다음",
     "retry": "다시 시도",
     "serverUnreachable": "서버에 연결할 수 없습니다. Consider 서버와 PostgreSQL 상태를 확인해 주세요.",
-    "unexpectedError": "화면을 렌더링하는 중 예상치 못한 오류가 발생했습니다."
+    "unexpectedError": "화면을 렌더링하는 중 예상치 못한 오류가 발생했습니다.",
+    "updateAvailable": "Consider 새 버전이 출시되었습니다",
+    "viewRelease": "릴리스 보기",
+    "dismiss": "닫기"
   },
   "nav": {
     "inbox": "수신함",

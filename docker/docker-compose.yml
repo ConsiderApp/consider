@@ -39,6 +39,7 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env}
       UPLOAD_DIR: /data/uploads
       TRASH_RETENTION_DAYS: ${TRASH_RETENTION_DAYS:-30}
+      CHECK_UPDATES: ${CHECK_UPDATES:-true}
     volumes:
       - uploads_data:/data/uploads
     deploy:

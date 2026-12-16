@@ -50,8 +50,24 @@ if (!sessionSecret || sessionSecret.length < 32) {
 const appUrl = (process.env.APP_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
 const parsedAppUrl = new URL(appUrl);
 
+function loadAppVersion(): string {
+    if (process.env.APP_VERSION) {
+        return process.env.APP_VERSION;
+    }
+    try {
+        const pkgPath = resolve(process.cwd(), 'package.json');
+        const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: string };
+        return pkg.version ?? '0.1.0';
+    } catch {
+        return '0.1.0';
+    }
+}
+
 export const config = {
     isProd,
+    appVersion: loadAppVersion(),
+    checkUpdates: process.env.CHECK_UPDATES !== 'false',
+    updateRepo: 'ConsiderApp/consider',
     port: Number(process.env.PORT ?? 3000),
     databaseUrl,
     appUrl,

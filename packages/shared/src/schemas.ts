@@ -100,6 +100,12 @@ export interface WorkspaceSummaryDto {
     role: (typeof WORKSPACE_ROLES)[number];
 }
 
+export interface UpdateInfoDto {
+    currentVersion: string;
+    latestVersion: string;
+    releaseUrl: string;
+}
+
 export interface ExtractedEntityLink {
     targetType: 'doc' | 'issue';
     targetId: string;

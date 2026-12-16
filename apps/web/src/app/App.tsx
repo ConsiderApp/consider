@@ -1,4 +1,9 @@
-import type { Locale, SessionUserDto, WorkspaceSummaryDto } from '@consider/shared';
+import type {
+    Locale,
+    SessionUserDto,
+    UpdateInfoDto,
+    WorkspaceSummaryDto
+} from '@consider/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
@@ -57,6 +62,7 @@ interface SetupStatus {
 interface AuthMeResponse {
     user: SessionUserDto;
     workspaces: WorkspaceSummaryDto[];
+    updateInfo?: UpdateInfoDto | null;
 }
 
 const App = () => {
@@ -211,6 +217,7 @@ const App = () => {
                             user={authData.user}
                             workspaces={authData.workspaces}
                             activeWorkspace={activeWorkspace}
+                            updateInfo={authData.updateInfo ?? null}
                             onSignOut={handleSignOut}
                         >
                             <Suspense
