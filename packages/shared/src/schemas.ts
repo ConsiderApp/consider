@@ -166,6 +166,11 @@ export type WorkspaceRealtimeEvent =
       }
     | { type: 'message.created'; message: MessageDto }
     | { type: 'notification.created'; userId: string }
+    | {
+          type: 'workspace.invalidate';
+          scope: 'docs' | 'issues' | 'members';
+          entityId?: string;
+      }
     | { type: 'member.removed'; userId: string; workspaceId: string };
 
 export interface ExtractedEntityLink {

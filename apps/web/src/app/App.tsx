@@ -5,7 +5,15 @@ import type {
     WorkspaceSummaryDto
 } from '@consider/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Component, lazy, Suspense, useCallback, useEffect, type ReactNode } from 'react';
+import {
+    Component,
+    lazy,
+    Suspense,
+    useCallback,
+    useEffect,
+    useRef,
+    type ReactNode
+} from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import AppShell from '../components/layout/AppShell.js';
 import InviteAcceptPage from '../features/auth/InviteAcceptPage.js';
@@ -138,32 +146,75 @@ const App = () => {
         }
     }, [authData, forceSignOutLocal]);
 
-    // 활성 워크스페이스 단일 SSE 연결 및 실시간 알림·메시지·멤버 추방 처리
+    const pathnameRef = useRef(location.pathname);
+    pathnameRef.current = location.pathname;
+    const workspacesCountRef = useRef(authData?.workspaces.length ?? 0);
+    workspacesCountRef.current = authData?.workspaces.length ?? 0;
+
+    const currentUserId = authData?.user.id ?? null;
+    const currentWorkspaceId = activeWorkspace?.id ?? null;
+
+    // 활성 워크스페이스 단일 SSE 연결 (라우트 이동 시 끊지 않고 유지하며 실시간 캐시·알림·추방 처리)
     useEffect(() => {
-        if (!authData || !activeWorkspace) {
+        if (!currentUserId || !currentWorkspaceId) {
             disconnectWorkspaceEvents();
             return;
         }
-        const disconnect = connectWorkspaceEvents(activeWorkspace.id);
+        const disconnect = connectWorkspaceEvents(currentWorkspaceId);
         const unsubscribe = subscribeWorkspaceEvents((event) => {
-            if (event.type === 'member.removed' && event.userId === authData.user.id) {
+            if (event.type === 'member.removed' && event.userId === currentUserId) {
                 void queryClient.invalidateQueries({ queryKey: ['auth-me'] });
-                if (authData.workspaces.length <= 1) {
+                if (workspacesCountRef.current <= 1) {
                     forceSignOutLocal();
                 }
             } else if (
                 event.type === 'notification.created' &&
-                event.userId === authData.user.id
+                event.userId === currentUserId
             ) {
                 void queryClient.invalidateQueries({
-                    queryKey: ['notifications', activeWorkspace.id]
+                    queryKey: ['notifications', currentWorkspaceId]
                 });
-            } else if (
-                event.type === 'message.created' &&
-                event.message.senderId !== authData.user.id &&
-                !location.pathname.startsWith('/messages')
-            ) {
-                incrementUnreadMessages();
+            } else if (event.type === 'workspace.invalidate') {
+                if (event.scope === 'docs') {
+                    void queryClient.invalidateQueries({
+                        queryKey: ['docs-tree', currentWorkspaceId]
+                    });
+                    void queryClient.invalidateQueries({
+                        queryKey: ['docs-trash', currentWorkspaceId]
+                    });
+                    void queryClient.invalidateQueries({
+                        queryKey: ['backlinks', currentWorkspaceId]
+                    });
+                } else if (event.scope === 'issues') {
+                    void queryClient.invalidateQueries({
+                        queryKey: ['issues', currentWorkspaceId]
+                    });
+                    void queryClient.invalidateQueries({
+                        queryKey: ['cycles', currentWorkspaceId]
+                    });
+                    void queryClient.invalidateQueries({
+                        queryKey: ['labels', currentWorkspaceId]
+                    });
+                    if (event.entityId) {
+                        void queryClient.invalidateQueries({
+                            queryKey: ['issue-detail', currentWorkspaceId, event.entityId]
+                        });
+                    }
+                } else if (event.scope === 'members') {
+                    void queryClient.invalidateQueries({
+                        queryKey: ['workspace-members', currentWorkspaceId]
+                    });
+                }
+            } else if (event.type === 'message.created') {
+                if (
+                    event.message.senderId !== currentUserId &&
+                    !pathnameRef.current.startsWith('/messages')
+                ) {
+                    incrementUnreadMessages();
+                    void queryClient.invalidateQueries({
+                        queryKey: ['messages', currentWorkspaceId]
+                    });
+                }
             }
         });
         return () => {
@@ -171,11 +222,10 @@ const App = () => {
             disconnect();
         };
     }, [
-        activeWorkspace,
-        authData,
+        currentUserId,
+        currentWorkspaceId,
         forceSignOutLocal,
         incrementUnreadMessages,
-        location.pathname,
         queryClient
     ]);
 

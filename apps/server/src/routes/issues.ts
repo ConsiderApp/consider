@@ -30,6 +30,7 @@ import {
 } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
 import { syncEntityLinks } from '../services/doc-links.js';
+import { realtimeHub } from '../services/realtime.js';
 
 export const issueRoutes = new Hono<{ Variables: AuthContextVariables }>();
 
@@ -312,6 +313,18 @@ issueRoutes.post('/', async (c) => {
     });
 
     const [summary] = await hydrateIssueSummaries(workspaceId, [createdRow]);
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'issues', entityId: createdRow.id },
+        { excludeClientId: c.req.header('x-client-id') }
+    );
+    if (createdRow.assigneeId && createdRow.assigneeId !== user.id) {
+        realtimeHub.broadcast(
+            workspaceId,
+            { type: 'notification.created', userId: createdRow.assigneeId },
+            { onlyUserIds: new Set([createdRow.assigneeId]) }
+        );
+    }
     return c.json({ data: summary! }, 201);
 });
 
@@ -513,6 +526,18 @@ issueRoutes.patch('/:id', async (c) => {
     });
 
     const [summary] = await hydrateIssueSummaries(workspaceId, [updatedRow]);
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'issues', entityId: updatedRow.id },
+        { excludeClientId: c.req.header('x-client-id') }
+    );
+    if (body.assigneeId && body.assigneeId !== user.id) {
+        realtimeHub.broadcast(
+            workspaceId,
+            { type: 'notification.created', userId: body.assigneeId },
+            { onlyUserIds: new Set([body.assigneeId]) }
+        );
+    }
     return c.json({ data: summary! });
 });
 
@@ -538,6 +563,11 @@ issueRoutes.delete('/:id', async (c) => {
     }
 
     await db.delete(issues).where(and(eq(issues.id, issueId), eq(issues.workspaceId, workspaceId)));
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'issues', entityId: issueId },
+        { excludeClientId: c.req.header('x-client-id') }
+    );
     return c.json({ data: { ok: true } });
 });
 
@@ -590,6 +620,21 @@ issueRoutes.post('/:id/comments', async (c) => {
 
         return cm!;
     });
+
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'issues', entityId: issueId },
+        { excludeClientId: c.req.header('x-client-id') }
+    );
+    for (const uid of [issue.createdBy, issue.assigneeId]) {
+        if (uid && uid !== user.id) {
+            realtimeHub.broadcast(
+                workspaceId,
+                { type: 'notification.created', userId: uid },
+                { onlyUserIds: new Set([uid]) }
+            );
+        }
+    }
 
     return c.json(
         {

@@ -80,10 +80,15 @@ const MessagesPage = ({ workspace, currentUser }: MessagesPageProps) => {
                           msg.senderId === currentUser.id ? msg.recipientId : msg.senderId
                       ];
 
-            queryClient.setQueryData<MessageDto[]>(targetKey, (prev) => {
-                if (!prev) return prev;
-                return prev.some((m) => m.id === msg.id) ? prev : [...prev, msg];
-            });
+            const existing = queryClient.getQueryData<MessageDto[]>(targetKey);
+            if (existing) {
+                queryClient.setQueryData<MessageDto[]>(targetKey, (prev) => {
+                    const list = prev ?? [];
+                    return list.some((m) => m.id === msg.id) ? list : [...list, msg];
+                });
+            } else {
+                void queryClient.invalidateQueries({ queryKey: targetKey });
+            }
             clearUnreadMessages();
         });
     }, [clearUnreadMessages, currentUser.id, queryClient, wsId]);

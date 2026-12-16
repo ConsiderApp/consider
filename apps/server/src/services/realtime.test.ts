@@ -66,4 +66,22 @@ describe('WorkspaceRealtimeHub', () => {
         });
         expect(receivedA).toHaveLength(1);
     });
+
+    it('delivers events to another tab of the same user when excludeClientId is set', () => {
+        const hub = new WorkspaceRealtimeHub();
+        const tab1: WorkspaceRealtimeEvent[] = [];
+        const tab2: WorkspaceRealtimeEvent[] = [];
+
+        hub.subscribe('ws1', 'user-a', (ev) => tab1.push(ev), 'tab-1');
+        hub.subscribe('ws1', 'user-a', (ev) => tab2.push(ev), 'tab-2');
+
+        hub.broadcast(
+            'ws1',
+            { type: 'workspace.invalidate', scope: 'docs', entityId: 'doc-1' },
+            { excludeClientId: 'tab-1' }
+        );
+
+        expect(tab1).toHaveLength(0);
+        expect(tab2).toHaveLength(1);
+    });
 });

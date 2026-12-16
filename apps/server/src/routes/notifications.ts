@@ -129,3 +129,34 @@ notificationRoutes.post('/read-all', async (c) => {
 
     return c.json({ data: { ok: true } });
 });
+
+notificationRoutes.delete('/:id', async (c) => {
+    const workspaceId = c.req.param('ws')!;
+    const user = c.get('user');
+    const id = c.req.param('id');
+
+    await db
+        .delete(notifications)
+        .where(
+            and(
+                eq(notifications.id, id),
+                eq(notifications.workspaceId, workspaceId),
+                eq(notifications.userId, user.id)
+            )
+        );
+
+    return c.json({ data: { ok: true } });
+});
+
+notificationRoutes.delete('/', async (c) => {
+    const workspaceId = c.req.param('ws')!;
+    const user = c.get('user');
+
+    await db
+        .delete(notifications)
+        .where(
+            and(eq(notifications.workspaceId, workspaceId), eq(notifications.userId, user.id))
+        );
+
+    return c.json({ data: { ok: true } });
+});

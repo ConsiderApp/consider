@@ -172,6 +172,12 @@ workspaceRoutes.post(
             };
         });
 
+        realtimeHub.broadcast(
+            workspaceId,
+            { type: 'workspace.invalidate', scope: 'members' },
+            { excludeClientId: c.req.header('x-client-id') }
+        );
+
         return c.json({ data: created }, 201);
     }
 );
@@ -224,6 +230,11 @@ workspaceRoutes.delete(
         });
 
         realtimeHub.notifyMemberRemoved(workspaceId, targetUserId);
+        realtimeHub.broadcast(
+            workspaceId,
+            { type: 'workspace.invalidate', scope: 'members' },
+            { excludeClientId: c.req.header('x-client-id') }
+        );
 
         return c.json({ data: { ok: true } });
     }

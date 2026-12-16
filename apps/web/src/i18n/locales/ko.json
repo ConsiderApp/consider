@@ -221,6 +221,8 @@
   },
   "inbox": {
     "markAllRead": "모두 읽음",
+    "clearAll": "모두 삭제",
+    "delete": "알림 삭제",
     "assigned": "님이 담당자로 배정했습니다",
     "mentioned": "님이 멘션했습니다",
     "commented": "님이 댓글을 남겼습니다"

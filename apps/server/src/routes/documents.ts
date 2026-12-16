@@ -253,6 +253,12 @@ documentRoutes.post('/', async (c) => {
         );
     }
 
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'docs', entityId: created.id },
+        { excludeClientId: c.req.header('x-client-id') }
+    );
+
     return c.json({ data: serializeDocument(created) }, 201);
 });
 
@@ -288,6 +294,12 @@ documentRoutes.post('/import-markdown', async (c) => {
         await syncEntityLinks(tx, workspaceId, 'doc', inserted!.id, doc);
         return inserted!;
     });
+
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'docs', entityId: created.id },
+        { excludeClientId: c.req.header('x-client-id') }
+    );
 
     return c.json({ data: serializeDocument(created) }, 201);
 });
@@ -429,6 +441,7 @@ documentRoutes.patch('/:id', async (c) => {
         );
     }
 
+    const clientId = c.req.header('x-client-id');
     realtimeHub.broadcast(
         workspaceId,
         {
@@ -440,7 +453,7 @@ documentRoutes.patch('/:id', async (c) => {
             version: updated.version,
             updatedAt: updated.updatedAt.toISOString()
         },
-        { excludeUserId: user.id }
+        clientId ? { excludeClientId: clientId } : { excludeUserId: user.id }
     );
 
     return c.json({ data: serializeDocument(updated) });
@@ -466,12 +479,13 @@ documentRoutes.post('/:id/presence', async (c) => {
     return c.json({ data: { users } });
 });
 
-// DB 저장 없이 열람 중인 다른 멤버에게 편집 내용을 즉시 라이브 중계
+// DB 저장 없이 열람 중인 다른 탭·멤버에게 편집 내용을 즉시 라이브 중계
 documentRoutes.post('/:id/live', async (c) => {
     const workspaceId = c.req.param('ws')!;
     const docId = c.req.param('id');
     const user = c.get('user');
     const body = docLiveUpdateSchema.parse(await c.req.json());
+    const clientId = c.req.header('x-client-id');
 
     realtimeHub.updateDocPresence(
         workspaceId,
@@ -492,7 +506,7 @@ documentRoutes.post('/:id/live', async (c) => {
             contentJson: body.contentJson,
             blockIndex: body.blockIndex ?? null
         },
-        { excludeUserId: user.id }
+        clientId ? { excludeClientId: clientId } : { excludeUserId: user.id }
     );
 
     return c.json({ data: { ok: true } });
@@ -538,6 +552,12 @@ documentRoutes.patch('/:id/move', async (c) => {
             updatedAt: documents.updatedAt
         });
 
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'docs', entityId: docId },
+        { excludeClientId: c.req.header('x-client-id') }
+    );
+
     return c.json({
         data: {
             ...moved!,
@@ -576,6 +596,11 @@ documentRoutes.delete('/:id', async (c) => {
         await db
             .delete(documents)
             .where(and(eq(documents.workspaceId, workspaceId), inArray(documents.id, ids)));
+        realtimeHub.broadcast(
+            workspaceId,
+            { type: 'workspace.invalidate', scope: 'docs', entityId: docId },
+            { excludeClientId: c.req.header('x-client-id') }
+        );
         return c.json({ data: { deletedIds: ids, permanent: true } });
     }
 
@@ -592,6 +617,12 @@ documentRoutes.delete('/:id', async (c) => {
         .update(documents)
         .set({ deletedAt: now, deletedBy: user.id })
         .where(and(eq(documents.workspaceId, workspaceId), inArray(documents.id, ids)));
+
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'docs', entityId: docId },
+        { excludeClientId: c.req.header('x-client-id') }
+    );
 
     return c.json({ data: { deletedIds: ids, permanent: false } });
 });
@@ -642,6 +673,12 @@ documentRoutes.post('/:id/duplicate', async (c) => {
         return inserted!;
     });
 
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'docs', entityId: duplicated.id },
+        { excludeClientId: c.req.header('x-client-id') }
+    );
+
     return c.json({ data: serializeDocument(duplicated) }, 201);
 });
 
@@ -686,6 +723,12 @@ documentRoutes.post('/:id/restore', async (c) => {
                 .where(and(eq(documents.id, docId), eq(documents.workspaceId, workspaceId)));
         }
     });
+
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'docs', entityId: docId },
+        { excludeClientId: c.req.header('x-client-id') }
+    );
 
     return c.json({
         data: {

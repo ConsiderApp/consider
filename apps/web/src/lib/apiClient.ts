@@ -1,4 +1,5 @@
 import { ERROR_CODES, type ApiError, type ApiSuccess, type ErrorCode } from '@consider/shared';
+import { TAB_CLIENT_ID } from './workspaceEvents.js';
 
 let unauthorizedHandler: (() => void) | null = null;
 
@@ -25,6 +26,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
         credentials: 'include',
         headers: {
             'Content-Type': 'application/json',
+            'X-Client-Id': TAB_CLIENT_ID,
             ...(init?.headers ?? {})
         }
     });

@@ -221,6 +221,8 @@
   },
   "inbox": {
     "markAllRead": "Mark all read",
+    "clearAll": "Clear all",
+    "delete": "Delete notification",
     "assigned": "assigned you to",
     "mentioned": "mentioned you in",
     "commented": "commented on"

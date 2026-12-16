@@ -24,6 +24,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import BlockEditor from '../../components/editor/BlockEditor.js';
+import { trimTrailingEmptyBlocksJson } from '../../components/editor/trailingEmptyBlocks.js';
 import PanelResizeHandle from '../../components/ui/PanelResizeHandle.js';
 import { useI18n } from '../../i18n/index.js';
 import { ApiClientError, apiRequest } from '../../lib/apiClient.js';
@@ -155,14 +156,12 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
 
     useEffect(() => {
         if (docQuery.data && docQuery.data.id === activeDocId) {
+            const normalizedContent = trimTrailingEmptyBlocksJson(docQuery.data.contentJson);
             setTitle(docQuery.data.title);
-            setContent(docQuery.data.contentJson);
+            setContent(normalizedContent);
             setVersion(docQuery.data.version);
             versionRef.current = docQuery.data.version;
-            lastSavedSnapshotRef.current = makeDocSnapshot(
-                docQuery.data.title,
-                docQuery.data.contentJson
-            );
+            lastSavedSnapshotRef.current = makeDocSnapshot(docQuery.data.title, normalizedContent);
             setSaveState('saved');
             setCopiedLocal(false);
             setExternalSync(null);
@@ -389,12 +388,8 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
         const unsubscribe = subscribeWorkspaceEvents((event) => {
             if (event.type === 'doc.presence' && event.docId === activeDocId) {
                 setCollaborators(event.users.filter((u) => u.userId !== currentUserId));
-            } else if (
-                event.type === 'doc.live' &&
-                event.docId === activeDocId &&
-                event.userId !== currentUserId
-            ) {
-                // 로컬에 미저장 편집이 없을 때만 상대방의 라이브 변경을 화면에 즉시 반영
+            } else if (event.type === 'doc.live' && event.docId === activeDocId) {
+                // 다른 탭·멤버의 라이브 편집을 즉시 화면에 반영 (발신 탭은 서버에서 제외됨)
                 if (!pendingPayloadRef.current) {
                     setTitle(event.title);
                     setContent(event.contentJson);
@@ -403,11 +398,7 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
                         contentJson: event.contentJson
                     }));
                 }
-            } else if (
-                event.type === 'doc.saved' &&
-                event.docId === activeDocId &&
-                event.userId !== currentUserId
-            ) {
+            } else if (event.type === 'doc.saved' && event.docId === activeDocId) {
                 queryClient.setQueryData<DocumentTreeItemDto[]>(['docs-tree', wsId], (prev) =>
                     prev?.map((item) =>
                         item.id === event.docId
@@ -420,15 +411,29 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
                             : item
                     )
                 );
+                queryClient.setQueryData<DocumentDetailDto>(
+                    ['doc-detail', wsId, event.docId],
+                    (prev) =>
+                        prev
+                            ? {
+                                  ...prev,
+                                  title: event.title,
+                                  contentJson: event.contentJson,
+                                  version: event.version,
+                                  updatedAt: event.updatedAt
+                              }
+                            : prev
+                );
                 if (!pendingPayloadRef.current) {
+                    const normalized = trimTrailingEmptyBlocksJson(event.contentJson);
                     versionRef.current = event.version;
                     setVersion(event.version);
                     setTitle(event.title);
-                    setContent(event.contentJson);
-                    lastSavedSnapshotRef.current = makeDocSnapshot(event.title, event.contentJson);
+                    setContent(normalized);
+                    lastSavedSnapshotRef.current = makeDocSnapshot(event.title, normalized);
                     setExternalSync((prev) => ({
                         seq: (prev?.seq ?? 0) + 1,
-                        contentJson: event.contentJson
+                        contentJson: normalized
                     }));
                 }
             }

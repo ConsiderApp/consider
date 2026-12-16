@@ -20,17 +20,23 @@ realtimeMessageRoutes.use('*', requireAuth, requireWorkspaceRole(['owner', 'admi
 realtimeMessageRoutes.get('/events', (c) => {
     const workspaceId = c.req.param('ws')!;
     const user = c.get('user');
+    const clientId = c.req.query('clientId')?.trim() ?? '';
 
     c.header('Cache-Control', 'no-cache');
     c.header('X-Accel-Buffering', 'no');
 
     return streamSSE(c, async (stream) => {
-        const unsubscribe = realtimeHub.subscribe(workspaceId, user.id, (event) => {
-            void stream.writeSSE({
-                event: 'update',
-                data: JSON.stringify(event)
-            });
-        });
+        const unsubscribe = realtimeHub.subscribe(
+            workspaceId,
+            user.id,
+            (event) => {
+                void stream.writeSSE({
+                    event: 'update',
+                    data: JSON.stringify(event)
+                });
+            },
+            clientId
+        );
 
         await stream.writeSSE({ event: 'ready', data: '{"ok":true}' });
 

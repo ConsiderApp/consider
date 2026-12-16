@@ -24,6 +24,7 @@ export function getCollaboratorColor(userId: string): string {
 
 interface Subscriber {
     userId: string;
+    clientId: string;
     send: (event: WorkspaceRealtimeEvent) => void;
 }
 
@@ -39,9 +40,10 @@ export class WorkspaceRealtimeHub {
     subscribe(
         workspaceId: string,
         userId: string,
-        send: (event: WorkspaceRealtimeEvent) => void
+        send: (event: WorkspaceRealtimeEvent) => void,
+        clientId = ''
     ): () => void {
-        const sub: Subscriber = { userId, send };
+        const sub: Subscriber = { userId, clientId, send };
         let group = this.clients.get(workspaceId);
         if (!group) {
             group = new Set();
@@ -66,13 +68,24 @@ export class WorkspaceRealtimeHub {
     broadcast(
         workspaceId: string,
         event: WorkspaceRealtimeEvent,
-        options?: { excludeUserId?: string; onlyUserIds?: ReadonlySet<string> }
+        options?: {
+            excludeUserId?: string;
+            excludeClientId?: string;
+            onlyUserIds?: ReadonlySet<string>;
+        }
     ): void {
         const group = this.clients.get(workspaceId);
         if (!group || group.size === 0) return;
 
         for (const sub of group) {
             if (options?.excludeUserId && sub.userId === options.excludeUserId) {
+                continue;
+            }
+            if (
+                options?.excludeClientId &&
+                sub.clientId &&
+                sub.clientId === options.excludeClientId
+            ) {
                 continue;
             }
             if (options?.onlyUserIds && !options.onlyUserIds.has(sub.userId)) {

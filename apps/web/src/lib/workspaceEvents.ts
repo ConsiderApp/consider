@@ -2,6 +2,11 @@ import type { WorkspaceRealtimeEvent } from '@consider/shared';
 
 type EventListener = (event: WorkspaceRealtimeEvent) => void;
 
+export const TAB_CLIENT_ID =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
 const listeners = new Set<EventListener>();
 let activeSource: EventSource | null = null;
 let activeWorkspaceId: string | null = null;
@@ -20,9 +25,8 @@ export function connectWorkspaceEvents(workspaceId: string | null): () => void {
     disconnectWorkspaceEvents();
     activeWorkspaceId = workspaceId;
 
-    const source = new EventSource(`/api/v1/w/${workspaceId}/events`, {
-        withCredentials: true
-    });
+    const url = `/api/v1/w/${workspaceId}/events?clientId=${encodeURIComponent(TAB_CLIENT_ID)}`;
+    const source = new EventSource(url, { withCredentials: true });
     activeSource = source;
 
     source.addEventListener('update', (msg) => {

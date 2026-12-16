@@ -140,6 +140,8 @@ const BlockEditor = ({
     const didDragRef = useRef(false);
     const trimmingRef = useRef(false);
     const applyingRemoteRef = useRef(false);
+    const onChangeRef = useRef(onChange);
+    onChangeRef.current = onChange;
     const onBlockActivityRef = useRef(onBlockActivity);
     onBlockActivityRef.current = onBlockActivity;
 
@@ -351,7 +353,7 @@ const BlockEditor = ({
             content: initialContent,
             onUpdate: ({ editor: ed }) => {
                 if (applyingRemoteRef.current) return;
-                onChange(trimTrailingEmptyBlocksJson(ed.getJSON() as ProseMirrorDoc));
+                onChangeRef.current(trimTrailingEmptyBlocksJson(ed.getJSON() as ProseMirrorDoc));
                 detectTriggers(ed);
                 syncGutterToSelection(ed);
                 const idx = ed.state.selection.$from.depth >= 1 ? ed.state.selection.$from.index(0) : 0;
