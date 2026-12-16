@@ -1,5 +1,6 @@
 import {
     prosemirrorToMarkdown,
+    type DocPresenceUserDto,
     type DocumentDetailDto,
     type DocumentTreeItemDto,
     type ProseMirrorDoc,
@@ -27,14 +28,23 @@ import PanelResizeHandle from '../../components/ui/PanelResizeHandle.js';
 import { useI18n } from '../../i18n/index.js';
 import { ApiClientError, apiRequest } from '../../lib/apiClient.js';
 import { useUIStore } from '../../lib/useUIStore.js';
+import { subscribeWorkspaceEvents } from '../../lib/workspaceEvents.js';
 import DocumentOutline from './DocumentOutline.js';
 import DocumentTree from './DocumentTree.js';
 
 interface DocumentsPageProps {
     workspace: WorkspaceSummaryDto | null;
+    currentUserId: string;
 }
 
-const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
+const AUTOSAVE_DELAY_MS = 2_000;
+const LIVE_THROTTLE_MS = 350;
+
+function makeDocSnapshot(title: string, contentJson: ProseMirrorDoc): string {
+    return JSON.stringify({ title, contentJson });
+}
+
+const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
     const { docId } = useParams();
     const { t, formatDate } = useI18n();
     const { docsPanelWidth, setDocsPanelWidth } = useUIStore();
@@ -55,6 +65,11 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
     );
     const [uploadStatus, setUploadStatus] = useState<'idle' | 'uploading' | 'error'>('idle');
     const [copiedLocal, setCopiedLocal] = useState(false);
+    const [collaborators, setCollaborators] = useState<DocPresenceUserDto[]>([]);
+    const [externalSync, setExternalSync] = useState<{
+        seq: number;
+        contentJson: ProseMirrorDoc;
+    } | null>(null);
 
     // 문서 페이지 방문 히스토리 (상단 네비게이터 바 이전/다음 이동용)
     const [docHistory, setDocHistory] = useState<{ stack: string[]; index: number }>({
@@ -64,6 +79,16 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
     const navigatingHistoryRef = useRef(false);
 
     const saveTimerRef = useRef<number | null>(null);
+    const liveTimerRef = useRef<number | null>(null);
+    const pendingLiveRef = useRef<{
+        docId: string;
+        title: string;
+        contentJson: ProseMirrorDoc;
+        blockIndex: number | null;
+    } | null>(null);
+    const lastSavedSnapshotRef = useRef<string>('');
+    const activeBlockIdxRef = useRef<number | null>(0);
+    const presenceThrottleRef = useRef<number>(0);
     const editorRef = useRef<Editor | null>(null);
     const editorScrollRef = useRef<HTMLDivElement>(null);
     const mdInputRef = useRef<HTMLInputElement>(null);
@@ -134,8 +159,13 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
             setContent(docQuery.data.contentJson);
             setVersion(docQuery.data.version);
             versionRef.current = docQuery.data.version;
+            lastSavedSnapshotRef.current = makeDocSnapshot(
+                docQuery.data.title,
+                docQuery.data.contentJson
+            );
             setSaveState('saved');
             setCopiedLocal(false);
+            setExternalSync(null);
             pendingPayloadRef.current = null;
         }
     }, [activeDocId, docQuery.data]);
@@ -181,6 +211,12 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
             if (!payload || !wsId) {
                 return;
             }
+            const candidateSnapshot = makeDocSnapshot(payload.title, payload.contentJson);
+            if (candidateSnapshot === lastSavedSnapshotRef.current) {
+                pendingPayloadRef.current = null;
+                setSaveState('saved');
+                return;
+            }
             setSaveState('saving');
             try {
                 const updated = await apiRequest<DocumentDetailDto>(
@@ -196,6 +232,7 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                 );
                 versionRef.current = updated.version;
                 setVersion(updated.version);
+                lastSavedSnapshotRef.current = makeDocSnapshot(updated.title, updated.contentJson);
                 pendingPayloadRef.current = null;
                 setSaveState('saved');
                 queryClient.setQueryData<DocumentTreeItemDto[]>(['docs-tree', wsId], (prev) =>
@@ -221,21 +258,207 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
         [queryClient, wsId]
     );
 
+    const sendLiveBroadcast = useCallback(
+        (targetDocId: string, nextTitle: string, nextContent: ProseMirrorDoc) => {
+            if (!wsId) return;
+            pendingLiveRef.current = {
+                docId: targetDocId,
+                title: nextTitle,
+                contentJson: nextContent,
+                blockIndex: activeBlockIdxRef.current
+            };
+            if (liveTimerRef.current !== null) return;
+            liveTimerRef.current = window.setTimeout(() => {
+                liveTimerRef.current = null;
+                const pending = pendingLiveRef.current;
+                pendingLiveRef.current = null;
+                if (!pending) return;
+                void apiRequest(`/api/v1/w/${wsId}/docs/${pending.docId}/live`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        title: pending.title,
+                        contentJson: pending.contentJson,
+                        blockIndex: pending.blockIndex
+                    })
+                }).catch(() => undefined);
+            }, LIVE_THROTTLE_MS);
+        },
+        [wsId]
+    );
+
+    // 실제 스냅샷 변경이 있을 때만 2초 디바운스로 저장하고, 열람 중인 팀원에게는 즉시 라이브 중계
     const scheduleSave = useCallback(
         (nextTitle: string, nextContent: ProseMirrorDoc) => {
             if (!activeDocId || saveState === 'conflict') {
                 return;
             }
+            const candidate = makeDocSnapshot(nextTitle, nextContent);
+            if (candidate === lastSavedSnapshotRef.current) {
+                if (saveTimerRef.current) {
+                    window.clearTimeout(saveTimerRef.current);
+                    saveTimerRef.current = null;
+                }
+                pendingPayloadRef.current = null;
+                setSaveState('saved');
+                return;
+            }
+
+            sendLiveBroadcast(activeDocId, nextTitle, nextContent);
             pendingPayloadRef.current = { title: nextTitle, contentJson: nextContent };
             setSaveState('unsaved');
             if (saveTimerRef.current) {
                 window.clearTimeout(saveTimerRef.current);
             }
             saveTimerRef.current = window.setTimeout(() => {
+                saveTimerRef.current = null;
                 void flushSave(activeDocId);
-            }, 600);
+            }, AUTOSAVE_DELAY_MS);
         },
-        [activeDocId, flushSave, saveState]
+        [activeDocId, flushSave, saveState, sendLiveBroadcast]
+    );
+
+    // 문서 전환·탭 숨김·Ctrl/Cmd+S 시 미저장 변경분 즉시 저장
+    useEffect(() => {
+        if (!activeDocId) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+                e.preventDefault();
+                if (saveTimerRef.current) {
+                    window.clearTimeout(saveTimerRef.current);
+                    saveTimerRef.current = null;
+                }
+                void flushSave(activeDocId);
+            }
+        };
+        const onVisibility = () => {
+            if (document.visibilityState === 'hidden' && pendingPayloadRef.current) {
+                if (saveTimerRef.current) {
+                    window.clearTimeout(saveTimerRef.current);
+                    saveTimerRef.current = null;
+                }
+                void flushSave(activeDocId);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => {
+            window.removeEventListener('keydown', onKeyDown);
+            document.removeEventListener('visibilitychange', onVisibility);
+            if (saveTimerRef.current) {
+                window.clearTimeout(saveTimerRef.current);
+                saveTimerRef.current = null;
+            }
+            if (pendingPayloadRef.current) {
+                void flushSave(activeDocId);
+            }
+        };
+    }, [activeDocId, flushSave]);
+
+    // 실시간 프레즌스 입장/하트비트/이탈 및 SSE 라이브 문서 동기화 구독
+    useEffect(() => {
+        if (!wsId || !activeDocId) {
+            setCollaborators([]);
+            return;
+        }
+        let cancelled = false;
+        const sendPresence = (opts: {
+            blockIndex?: number | null;
+            isTyping?: boolean;
+            leaving?: boolean;
+        }) => {
+            void apiRequest<{ users: DocPresenceUserDto[] }>(
+                `/api/v1/w/${wsId}/docs/${activeDocId}/presence`,
+                {
+                    method: 'POST',
+                    body: JSON.stringify(opts)
+                }
+            )
+                .then((res) => {
+                    if (!cancelled && !opts.leaving) {
+                        setCollaborators(res.users.filter((u) => u.userId !== currentUserId));
+                    }
+                })
+                .catch(() => undefined);
+        };
+
+        sendPresence({ blockIndex: activeBlockIdxRef.current, isTyping: false });
+        const heartbeat = window.setInterval(() => {
+            sendPresence({ blockIndex: activeBlockIdxRef.current, isTyping: false });
+        }, 15_000);
+
+        const unsubscribe = subscribeWorkspaceEvents((event) => {
+            if (event.type === 'doc.presence' && event.docId === activeDocId) {
+                setCollaborators(event.users.filter((u) => u.userId !== currentUserId));
+            } else if (
+                event.type === 'doc.live' &&
+                event.docId === activeDocId &&
+                event.userId !== currentUserId
+            ) {
+                // 로컬에 미저장 편집이 없을 때만 상대방의 라이브 변경을 화면에 즉시 반영
+                if (!pendingPayloadRef.current) {
+                    setTitle(event.title);
+                    setContent(event.contentJson);
+                    setExternalSync((prev) => ({
+                        seq: (prev?.seq ?? 0) + 1,
+                        contentJson: event.contentJson
+                    }));
+                }
+            } else if (
+                event.type === 'doc.saved' &&
+                event.docId === activeDocId &&
+                event.userId !== currentUserId
+            ) {
+                queryClient.setQueryData<DocumentTreeItemDto[]>(['docs-tree', wsId], (prev) =>
+                    prev?.map((item) =>
+                        item.id === event.docId
+                            ? {
+                                  ...item,
+                                  title: event.title,
+                                  version: event.version,
+                                  updatedAt: event.updatedAt
+                              }
+                            : item
+                    )
+                );
+                if (!pendingPayloadRef.current) {
+                    versionRef.current = event.version;
+                    setVersion(event.version);
+                    setTitle(event.title);
+                    setContent(event.contentJson);
+                    lastSavedSnapshotRef.current = makeDocSnapshot(event.title, event.contentJson);
+                    setExternalSync((prev) => ({
+                        seq: (prev?.seq ?? 0) + 1,
+                        contentJson: event.contentJson
+                    }));
+                }
+            }
+        });
+
+        return () => {
+            cancelled = true;
+            window.clearInterval(heartbeat);
+            unsubscribe();
+            if (liveTimerRef.current) {
+                window.clearTimeout(liveTimerRef.current);
+                liveTimerRef.current = null;
+            }
+            sendPresence({ leaving: true });
+        };
+    }, [activeDocId, currentUserId, queryClient, wsId]);
+
+    const handleBlockActivity = useCallback(
+        (blockIndex: number | null, isTyping: boolean) => {
+            activeBlockIdxRef.current = blockIndex;
+            if (!wsId || !activeDocId) return;
+            const now = Date.now();
+            if (now - presenceThrottleRef.current < 250) return;
+            presenceThrottleRef.current = now;
+            void apiRequest(`/api/v1/w/${wsId}/docs/${activeDocId}/presence`, {
+                method: 'POST',
+                body: JSON.stringify({ blockIndex, isTyping })
+            }).catch(() => undefined);
+        },
+        [activeDocId, wsId]
     );
 
     const createCategoryMutation = useMutation({
@@ -391,6 +614,7 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
         setContent(fresh.contentJson);
         setVersion(fresh.version);
         versionRef.current = fresh.version;
+        lastSavedSnapshotRef.current = makeDocSnapshot(fresh.title, fresh.contentJson);
         editorRef.current?.commands.setContent(fresh.contentJson, false);
         pendingPayloadRef.current = null;
         setSaveState('saved');
@@ -640,6 +864,39 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                             </div>
 
                             <div className="flex shrink-0 items-center gap-2 text-[12px] text-[var(--text-muted)]">
+                                {collaborators.length > 0 ? (
+                                    <>
+                                        <div className="flex items-center gap-1">
+                                            {collaborators.map((collab) => (
+                                                <span
+                                                    key={collab.userId}
+                                                    style={{
+                                                        borderColor: `${collab.color}55`,
+                                                        backgroundColor: `${collab.color}1a`,
+                                                        color: collab.color
+                                                    }}
+                                                    title={
+                                                        collab.isTyping
+                                                            ? `${collab.name} (${t('docs.editingNow')})`
+                                                            : collab.name
+                                                    }
+                                                    className="inline-flex h-6 items-center gap-1.5 rounded-full border px-2 text-[11px] font-medium"
+                                                >
+                                                    <span
+                                                        style={{ backgroundColor: collab.color }}
+                                                        className={`h-1.5 w-1.5 rounded-full ${
+                                                            collab.isTyping ? 'animate-pulse' : ''
+                                                        }`}
+                                                    />
+                                                    <span className="max-w-[90px] truncate">
+                                                        {collab.name}
+                                                    </span>
+                                                </span>
+                                            ))}
+                                        </div>
+                                        <div className="mx-0.5 h-3.5 w-px bg-[var(--border-hairline)]" />
+                                    </>
+                                ) : null}
                                 <span className="font-mono-tabular">v{version}</span>
                                 <span>
                                     {uploadStatus === 'uploading'
@@ -734,6 +991,9 @@ const DocumentsPage = ({ workspace }: DocumentsPageProps) => {
                                         workspaceId={wsId}
                                         initialContent={docQuery.data.contentJson}
                                         editorRef={editorRef}
+                                        remoteCollaborators={collaborators}
+                                        externalSync={externalSync}
+                                        onBlockActivity={handleBlockActivity}
                                         onUploadStatus={setUploadStatus}
                                         onSubPageCreated={() => {
                                             queryClient.invalidateQueries({

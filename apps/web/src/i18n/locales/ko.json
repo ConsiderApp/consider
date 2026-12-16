@@ -24,6 +24,7 @@
   },
   "nav": {
     "inbox": "수신함",
+    "messages": "메시지",
     "issues": "이슈",
     "documents": "문서",
     "settings": "설정",
@@ -120,6 +121,7 @@
     "saving": "저장 중",
     "saved": "저장됨",
     "unsaved": "저장되지 않음",
+    "editingNow": "작업 중",
     "conflictBanner": "다른 곳에서 문서가 먼저 수정되었습니다. 최신 버전을 불러오거나 내 내용을 복사하세요",
     "reloadLatest": "최신 버전 불러오기",
     "copyLocal": "내 내용 복사",
@@ -222,6 +224,15 @@
     "assigned": "님이 담당자로 배정했습니다",
     "mentioned": "님이 멘션했습니다",
     "commented": "님이 댓글을 남겼습니다"
+  },
+  "messages": {
+    "title": "메시지",
+    "teamChannel": "전체 채팅",
+    "directMessages": "1:1 메시지",
+    "empty": "아직 메시지가 없습니다. 팀원에게 첫 메시지를 보내보세요.",
+    "placeholder": "메시지를 입력하세요 (Enter로 전송)",
+    "send": "전송",
+    "noPeers": "다른 멤버가 아직 없습니다"
   },
   "palette": {
     "placeholder": "명령어를 입력하거나 이동하세요",

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractEntityLinks, setupInitSchema } from './schemas.js';
+import { extractEntityLinks, extractMentionedUserIds, setupInitSchema } from './schemas.js';
 
 describe('shared schemas & helpers', () => {
     it('normalizes email and issue prefix on setupInitSchema', () => {
@@ -43,5 +43,6 @@ describe('shared schemas & helpers', () => {
             { targetType: 'issue', targetId: 'issue-1', linkKind: 'embed' },
             { targetType: 'doc', targetId: 'doc-9', linkKind: 'mention' }
         ]);
+        expect(extractMentionedUserIds(doc)).toEqual(['user-1']);
     });
 });

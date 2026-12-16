@@ -202,6 +202,22 @@ export const MIGRATIONS: readonly SqlMigration[] = [
             );
             CREATE INDEX IF NOT EXISTS idx_attachments_workspace ON attachments(workspace_id);
         `
+    },
+    {
+        version: '0002',
+        name: 'workspace_messages',
+        sql: `
+            CREATE TABLE IF NOT EXISTS messages (
+                id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+                sender_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                recipient_id UUID REFERENCES users(id) ON DELETE CASCADE,
+                body TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS idx_messages_workspace_created
+                ON messages(workspace_id, created_at DESC);
+        `
     }
 ];
 

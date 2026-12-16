@@ -7,7 +7,7 @@ import {
 import { and, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { db } from '../db/client.js';
-import { users, workspaceMembers, workspaces } from '../db/schema.js';
+import { sessions, users, workspaceMembers, workspaces } from '../db/schema.js';
 import { hashPassword, slugifyWorkspace } from '../lib/crypto.js';
 import {
     requireAuth,
@@ -15,6 +15,7 @@ import {
     type AuthContextVariables
 } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
+import { realtimeHub } from '../services/realtime.js';
 
 export const workspaceRoutes = new Hono<{ Variables: AuthContextVariables }>();
 
@@ -200,14 +201,29 @@ workspaceRoutes.delete(
             throw new AppError(403, ERROR_CODES.FORBIDDEN);
         }
 
-        await db
-            .delete(workspaceMembers)
-            .where(
-                and(
-                    eq(workspaceMembers.workspaceId, workspaceId),
-                    eq(workspaceMembers.userId, targetUserId)
-                )
-            );
+        await db.transaction(async (tx) => {
+            await tx
+                .delete(workspaceMembers)
+                .where(
+                    and(
+                        eq(workspaceMembers.workspaceId, workspaceId),
+                        eq(workspaceMembers.userId, targetUserId)
+                    )
+                );
+
+            // 남은 소속 워크스페이스가 없으면 모든 세션을 즉시 폐기해 즉시 로그아웃 처리
+            const remaining = await tx
+                .select({ workspaceId: workspaceMembers.workspaceId })
+                .from(workspaceMembers)
+                .where(eq(workspaceMembers.userId, targetUserId))
+                .limit(1);
+
+            if (remaining.length === 0) {
+                await tx.delete(sessions).where(eq(sessions.userId, targetUserId));
+            }
+        });
+
+        realtimeHub.notifyMemberRemoved(workspaceId, targetUserId);
 
         return c.json({ data: { ok: true } });
     }

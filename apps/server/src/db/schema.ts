@@ -262,3 +262,20 @@ export const attachments = pgTable(
     },
     (t) => [index('idx_attachments_workspace').on(t.workspaceId)]
 );
+
+export const messages = pgTable(
+    'messages',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        workspaceId: uuid('workspace_id')
+            .notNull()
+            .references(() => workspaces.id, { onDelete: 'cascade' }),
+        senderId: uuid('sender_id')
+            .notNull()
+            .references(() => users.id, { onDelete: 'cascade' }),
+        recipientId: uuid('recipient_id').references(() => users.id, { onDelete: 'cascade' }),
+        body: text('body').notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+    },
+    (t) => [index('idx_messages_workspace_created').on(t.workspaceId, t.createdAt)]
+);

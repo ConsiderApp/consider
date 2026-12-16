@@ -1,6 +1,9 @@
 import {
     createDocumentSchema,
+    docLiveUpdateSchema,
+    docPresenceSchema,
     ERROR_CODES,
+    extractMentionedUserIds,
     extractPlainText,
     importMarkdownSchema,
     markdownToProsemirror,
@@ -12,7 +15,7 @@ import {
 import { and, asc, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { db } from '../db/client.js';
-import { documents } from '../db/schema.js';
+import { documents, notifications, workspaceMembers } from '../db/schema.js';
 import {
     requireAuth,
     requireWorkspaceRole,
@@ -20,6 +23,7 @@ import {
 } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
 import { syncEntityLinks } from '../services/doc-links.js';
+import { getCollaboratorColor, realtimeHub } from '../services/realtime.js';
 import { sanitizeFilename } from '../services/upload-security.js';
 
 export const documentRoutes = new Hono<{ Variables: AuthContextVariables }>();
@@ -32,6 +36,47 @@ const EMPTY_DOC: ProseMirrorDoc = {
 };
 
 type DocumentRow = typeof documents.$inferSelect;
+type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+// 문서 본문에 새로 추가된 @멤버 멘션만 추려 Inbox 알림 생성
+async function insertNewMentionNotifications(
+    tx: DbTx,
+    workspaceId: string,
+    docId: string,
+    actorId: string,
+    prevContent: unknown,
+    nextContent: unknown
+): Promise<string[]> {
+    const prevSet = new Set(extractMentionedUserIds(prevContent));
+    const candidates = extractMentionedUserIds(nextContent).filter(
+        (uid) => uid !== actorId && !prevSet.has(uid)
+    );
+    if (candidates.length === 0) return [];
+
+    const validMembers = await tx
+        .select({ userId: workspaceMembers.userId })
+        .from(workspaceMembers)
+        .where(
+            and(
+                eq(workspaceMembers.workspaceId, workspaceId),
+                inArray(workspaceMembers.userId, candidates)
+            )
+        );
+    if (validMembers.length === 0) return [];
+
+    const recipientIds = validMembers.map((m) => m.userId);
+    await tx.insert(notifications).values(
+        recipientIds.map((uid) => ({
+            workspaceId,
+            userId: uid,
+            actorId,
+            kind: 'mentioned',
+            entityType: 'doc',
+            entityId: docId
+        }))
+    );
+    return recipientIds;
+}
 
 function serializeDocument(doc: DocumentRow) {
     return {
@@ -171,7 +216,7 @@ documentRoutes.post('/', async (c) => {
     const contentJson = body.contentJson ?? EMPTY_DOC;
     const searchText = extractPlainText(contentJson);
 
-    const created = await db.transaction(async (tx) => {
+    const { created, notifiedUserIds } = await db.transaction(async (tx) => {
         const [doc] = await tx
             .insert(documents)
             .values({
@@ -189,8 +234,24 @@ documentRoutes.post('/', async (c) => {
             .returning();
 
         await syncEntityLinks(tx, workspaceId, 'doc', doc!.id, contentJson);
-        return doc!;
+        const notified = await insertNewMentionNotifications(
+            tx,
+            workspaceId,
+            doc!.id,
+            user.id,
+            null,
+            contentJson
+        );
+        return { created: doc!, notifiedUserIds: notified };
     });
+
+    for (const uid of notifiedUserIds) {
+        realtimeHub.broadcast(
+            workspaceId,
+            { type: 'notification.created', userId: uid },
+            { onlyUserIds: new Set([uid]) }
+        );
+    }
 
     return c.json({ data: serializeDocument(created) }, 201);
 });
@@ -281,7 +342,23 @@ documentRoutes.patch('/:id', async (c) => {
     const user = c.get('user');
     const body = updateDocumentSchema.parse(await c.req.json());
 
-    const updated = await db.transaction(async (tx) => {
+    const { updated, notifiedUserIds } = await db.transaction(async (tx) => {
+        let prevContent: unknown = null;
+        if (body.contentJson !== undefined) {
+            const [prevRow] = await tx
+                .select({ contentJson: documents.contentJson })
+                .from(documents)
+                .where(
+                    and(
+                        eq(documents.id, docId),
+                        eq(documents.workspaceId, workspaceId),
+                        isNull(documents.deletedAt)
+                    )
+                )
+                .limit(1);
+            prevContent = prevRow?.contentJson ?? null;
+        }
+
         const nextValues: Record<string, unknown> = {
             version: body.version + 1,
             updatedBy: user.id,
@@ -328,14 +405,97 @@ documentRoutes.patch('/:id', async (c) => {
             });
         }
 
+        let notified: string[] = [];
         if (body.contentJson !== undefined) {
             await syncEntityLinks(tx, workspaceId, 'doc', saved.id, body.contentJson);
+            notified = await insertNewMentionNotifications(
+                tx,
+                workspaceId,
+                saved.id,
+                user.id,
+                prevContent,
+                body.contentJson
+            );
         }
 
-        return saved;
+        return { updated: saved, notifiedUserIds: notified };
     });
 
+    for (const uid of notifiedUserIds) {
+        realtimeHub.broadcast(
+            workspaceId,
+            { type: 'notification.created', userId: uid },
+            { onlyUserIds: new Set([uid]) }
+        );
+    }
+
+    realtimeHub.broadcast(
+        workspaceId,
+        {
+            type: 'doc.saved',
+            docId: updated.id,
+            userId: user.id,
+            title: updated.title,
+            contentJson: updated.contentJson as ProseMirrorDoc,
+            version: updated.version,
+            updatedAt: updated.updatedAt.toISOString()
+        },
+        { excludeUserId: user.id }
+    );
+
     return c.json({ data: serializeDocument(updated) });
+});
+
+// 실시간 문서 열람·작업 위치(블록 인덱스) 프레즌스 갱신
+documentRoutes.post('/:id/presence', async (c) => {
+    const workspaceId = c.req.param('ws')!;
+    const docId = c.req.param('id');
+    const user = c.get('user');
+    const body = docPresenceSchema.parse(await c.req.json());
+
+    const users = realtimeHub.updateDocPresence(
+        workspaceId,
+        docId,
+        { id: user.id, name: user.name },
+        {
+            blockIndex: body.blockIndex,
+            isTyping: body.isTyping,
+            leaving: body.leaving
+        }
+    );
+    return c.json({ data: { users } });
+});
+
+// DB 저장 없이 열람 중인 다른 멤버에게 편집 내용을 즉시 라이브 중계
+documentRoutes.post('/:id/live', async (c) => {
+    const workspaceId = c.req.param('ws')!;
+    const docId = c.req.param('id');
+    const user = c.get('user');
+    const body = docLiveUpdateSchema.parse(await c.req.json());
+
+    realtimeHub.updateDocPresence(
+        workspaceId,
+        docId,
+        { id: user.id, name: user.name },
+        { blockIndex: body.blockIndex ?? null, isTyping: true }
+    );
+
+    realtimeHub.broadcast(
+        workspaceId,
+        {
+            type: 'doc.live',
+            docId,
+            userId: user.id,
+            userName: user.name,
+            color: getCollaboratorColor(user.id),
+            title: body.title,
+            contentJson: body.contentJson,
+            blockIndex: body.blockIndex ?? null
+        },
+        { excludeUserId: user.id }
+    );
+
+    return c.json({ data: { ok: true } });
 });
 
 documentRoutes.patch('/:id/move', async (c) => {

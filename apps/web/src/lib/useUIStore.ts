@@ -64,6 +64,7 @@ interface UIState extends StoredWidths {
     sidebarOpen: boolean;
     paletteOpen: boolean;
     activeWorkspaceId: string | null;
+    unreadMessages: number;
     setTheme: (theme: ThemeMode) => void;
     toggleTheme: () => void;
     toggleSidebar: () => void;
@@ -72,6 +73,8 @@ interface UIState extends StoredWidths {
     setInspectorWidth: (width: number) => void;
     setPaletteOpen: (open: boolean) => void;
     setActiveWorkspaceId: (id: string | null) => void;
+    incrementUnreadMessages: () => void;
+    clearUnreadMessages: () => void;
 }
 
 const initialTheme = loadInitialTheme();
@@ -97,6 +100,7 @@ export const useUIStore = create<UIState>((set) => {
         ...initialWidths,
         paletteOpen: false,
         activeWorkspaceId: null,
+        unreadMessages: 0,
         setTheme: (theme) => {
             document.documentElement.setAttribute('data-theme', theme);
             localStorage.setItem(THEME_KEY, theme);
@@ -114,6 +118,9 @@ export const useUIStore = create<UIState>((set) => {
         setDocsPanelWidth: (width) => updateWidth('docsPanelWidth', width),
         setInspectorWidth: (width) => updateWidth('inspectorWidth', width),
         setPaletteOpen: (open) => set({ paletteOpen: open }),
-        setActiveWorkspaceId: (id) => set({ activeWorkspaceId: id })
+        setActiveWorkspaceId: (id) => set({ activeWorkspaceId: id }),
+        incrementUnreadMessages: () =>
+            set((state) => ({ unreadMessages: state.unreadMessages + 1 })),
+        clearUnreadMessages: () => set({ unreadMessages: 0 })
     };
 });

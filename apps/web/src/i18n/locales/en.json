@@ -24,6 +24,7 @@
   },
   "nav": {
     "inbox": "Inbox",
+    "messages": "Messages",
     "issues": "Issues",
     "documents": "Documents",
     "settings": "Settings",
@@ -120,6 +121,7 @@
     "saving": "Saving",
     "saved": "Saved",
     "unsaved": "Unsaved",
+    "editingNow": "editing",
     "conflictBanner": "This document was modified elsewhere. Reload latest or copy your changes",
     "reloadLatest": "Reload latest",
     "copyLocal": "Copy my Markdown",
@@ -222,6 +224,15 @@
     "assigned": "assigned you to",
     "mentioned": "mentioned you in",
     "commented": "commented on"
+  },
+  "messages": {
+    "title": "Messages",
+    "teamChannel": "Team channel",
+    "directMessages": "Direct messages",
+    "empty": "No messages yet. Say hello to your team.",
+    "placeholder": "Write a message (Enter to send)",
+    "send": "Send",
+    "noPeers": "No other members yet"
   },
   "palette": {
     "placeholder": "Type a command or navigate",

@@ -1,5 +1,11 @@
 import { ERROR_CODES, type ApiError, type ApiSuccess, type ErrorCode } from '@consider/shared';
 
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+    unauthorizedHandler = handler;
+}
+
 export class ApiClientError extends Error {
     readonly code: ErrorCode;
     readonly status: number;
@@ -29,6 +35,15 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
         const code =
             payload && 'error' in payload ? payload.error.code : ERROR_CODES.INTERNAL;
         const details = payload && 'error' in payload ? payload.error.details : undefined;
+        // 세션 폐기(멤버 삭제·비밀번호 변경 등) 시 즉시 로그인 화면으로 전환
+        if (
+            res.status === 401 &&
+            unauthorizedHandler &&
+            !path.startsWith('/api/v1/auth/login') &&
+            !path.startsWith('/api/v1/auth/me')
+        ) {
+            unauthorizedHandler();
+        }
         throw new ApiClientError(code, res.status, details);
     }
 

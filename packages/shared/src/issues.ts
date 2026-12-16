@@ -126,7 +126,7 @@ export interface BacklinkItemDto {
 }
 
 export interface SearchHitDto {
-    entityType: 'doc' | 'issue';
+    entityType: 'doc' | 'issue' | 'user';
     id: string;
     title: string;
     key: string | null;

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AUTH_TOKEN_KINDS, LOCALES, WORKSPACE_ROLES } from './constants.js';
+import { proseMirrorDocSchema, type ProseMirrorDoc } from './documents.js';
 
 const emailField = z.string().trim().toLowerCase().email().max(255);
 const passwordField = z.string().min(8).max(128);
@@ -106,6 +107,67 @@ export interface UpdateInfoDto {
     releaseUrl: string;
 }
 
+export const createMessageSchema = z.object({
+    recipientId: z.string().uuid().nullable().optional(),
+    body: z.string().trim().min(1).max(4000)
+});
+
+export const docPresenceSchema = z.object({
+    blockIndex: z.number().int().min(0).nullable().optional(),
+    isTyping: z.boolean().optional(),
+    leaving: z.boolean().optional()
+});
+
+export const docLiveUpdateSchema = z.object({
+    title: z.string().max(200),
+    contentJson: proseMirrorDocSchema,
+    blockIndex: z.number().int().min(0).nullable().optional()
+});
+
+export interface DocPresenceUserDto {
+    userId: string;
+    name: string;
+    color: string;
+    blockIndex: number | null;
+    isTyping: boolean;
+    updatedAt: number;
+}
+
+export interface MessageDto {
+    id: string;
+    workspaceId: string;
+    senderId: string;
+    senderName: string;
+    recipientId: string | null;
+    body: string;
+    createdAt: string;
+}
+
+export type WorkspaceRealtimeEvent =
+    | { type: 'doc.presence'; docId: string; users: DocPresenceUserDto[] }
+    | {
+          type: 'doc.live';
+          docId: string;
+          userId: string;
+          userName: string;
+          color: string;
+          title: string;
+          contentJson: ProseMirrorDoc;
+          blockIndex: number | null;
+      }
+    | {
+          type: 'doc.saved';
+          docId: string;
+          userId: string;
+          title: string;
+          contentJson: ProseMirrorDoc;
+          version: number;
+          updatedAt: string;
+      }
+    | { type: 'message.created'; message: MessageDto }
+    | { type: 'notification.created'; userId: string }
+    | { type: 'member.removed'; userId: string; workspaceId: string };
+
 export interface ExtractedEntityLink {
     targetType: 'doc' | 'issue';
     targetId: string;
@@ -158,4 +220,28 @@ export function extractEntityLinks(doc: unknown): ExtractedEntityLink[] {
 
     visit(doc);
     return links;
+}
+
+// ProseMirror JSON에서 @멤버 멘션(entityType === 'user') 대상 userId 목록을 중복 없이 추출
+export function extractMentionedUserIds(doc: unknown): string[] {
+    const seen = new Set<string>();
+    const visit = (node: unknown) => {
+        if (!node || typeof node !== 'object') return;
+        const n = node as ProseMirrorNodeLike;
+        if (
+            n.type === 'entityMention' &&
+            n.attrs?.entityType === 'user' &&
+            typeof n.attrs?.entityId === 'string' &&
+            n.attrs.entityId.length > 0
+        ) {
+            seen.add(n.attrs.entityId);
+        }
+        if (Array.isArray(n.content)) {
+            for (const child of n.content) {
+                visit(child);
+            }
+        }
+    };
+    visit(doc);
+    return [...seen];
 }

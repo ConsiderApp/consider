@@ -5,8 +5,8 @@ import type {
     WorkspaceSummaryDto
 } from '@consider/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
-import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { Component, lazy, Suspense, useCallback, useEffect, type ReactNode } from 'react';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import AppShell from '../components/layout/AppShell.js';
 import InviteAcceptPage from '../features/auth/InviteAcceptPage.js';
 import LoginPage from '../features/auth/LoginPage.js';
@@ -14,13 +14,19 @@ import ResetPasswordPage from '../features/auth/ResetPasswordPage.js';
 import SetupPage from '../features/auth/SetupPage.js';
 import SettingsPage from '../features/workspaces/SettingsPage.js';
 import { useI18n } from '../i18n/index.js';
-import { ApiClientError, apiRequest } from '../lib/apiClient.js';
+import { ApiClientError, apiRequest, setUnauthorizedHandler } from '../lib/apiClient.js';
 import { useUIStore } from '../lib/useUIStore.js';
+import {
+    connectWorkspaceEvents,
+    disconnectWorkspaceEvents,
+    subscribeWorkspaceEvents
+} from '../lib/workspaceEvents.js';
 
 const DocumentsPage = lazy(() => import('../features/docs/DocumentsPage.js'));
 const IssuesPage = lazy(() => import('../features/issues/IssuesPage.js'));
 const IssueDetailPage = lazy(() => import('../features/issues/IssueDetailPage.js'));
 const InboxPage = lazy(() => import('../features/inbox/InboxPage.js'));
+const MessagesPage = lazy(() => import('../features/messages/MessagesPage.js'));
 
 class AppErrorBoundary extends Component<
     { fallbackText: string; retryLabel: string; children: ReactNode },
@@ -67,9 +73,10 @@ interface AuthMeResponse {
 
 const App = () => {
     const { t, setLocale } = useI18n();
-    const { activeWorkspaceId, setActiveWorkspaceId } = useUIStore();
+    const { activeWorkspaceId, setActiveWorkspaceId, incrementUnreadMessages } = useUIStore();
     const queryClient = useQueryClient();
     const navigate = useNavigate();
+    const location = useLocation();
 
     const setupQuery = useQuery({
         queryKey: ['setup-status'],
@@ -111,10 +118,70 @@ const App = () => {
         }
     }, [activeWorkspace, activeWorkspaceId, setActiveWorkspaceId]);
 
+    const forceSignOutLocal = useCallback(() => {
+        disconnectWorkspaceEvents();
+        queryClient.setQueryData(['auth-me'], null);
+        queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'setup-status' });
+        navigate('/login', { replace: true });
+    }, [navigate, queryClient]);
+
+    // API가 401을 반환하면(멤버 삭제·세션 만료 등) 즉시 로그인 페이지로 이동
+    useEffect(() => {
+        setUnauthorizedHandler(forceSignOutLocal);
+        return () => setUnauthorizedHandler(null);
+    }, [forceSignOutLocal]);
+
+    // 소속 워크스페이스가 0개인 세션은 앱 내부에 머물지 않도록 즉시 로그아웃
+    useEffect(() => {
+        if (authData && authData.workspaces.length === 0) {
+            forceSignOutLocal();
+        }
+    }, [authData, forceSignOutLocal]);
+
+    // 활성 워크스페이스 단일 SSE 연결 및 실시간 알림·메시지·멤버 추방 처리
+    useEffect(() => {
+        if (!authData || !activeWorkspace) {
+            disconnectWorkspaceEvents();
+            return;
+        }
+        const disconnect = connectWorkspaceEvents(activeWorkspace.id);
+        const unsubscribe = subscribeWorkspaceEvents((event) => {
+            if (event.type === 'member.removed' && event.userId === authData.user.id) {
+                void queryClient.invalidateQueries({ queryKey: ['auth-me'] });
+                if (authData.workspaces.length <= 1) {
+                    forceSignOutLocal();
+                }
+            } else if (
+                event.type === 'notification.created' &&
+                event.userId === authData.user.id
+            ) {
+                void queryClient.invalidateQueries({
+                    queryKey: ['notifications', activeWorkspace.id]
+                });
+            } else if (
+                event.type === 'message.created' &&
+                event.message.senderId !== authData.user.id &&
+                !location.pathname.startsWith('/messages')
+            ) {
+                incrementUnreadMessages();
+            }
+        });
+        return () => {
+            unsubscribe();
+            disconnect();
+        };
+    }, [
+        activeWorkspace,
+        authData,
+        forceSignOutLocal,
+        incrementUnreadMessages,
+        location.pathname,
+        queryClient
+    ]);
+
     const handleSignOut = async () => {
         await apiRequest('/api/v1/auth/logout', { method: 'POST' }).catch(() => undefined);
-        queryClient.setQueryData(['auth-me'], null);
-        navigate('/login', { replace: true });
+        forceSignOutLocal();
     };
 
     if (setupQuery.isLoading) {
@@ -230,11 +297,21 @@ const App = () => {
                                 <Routes>
                                     <Route
                                         path="/documents"
-                                        element={<DocumentsPage workspace={activeWorkspace} />}
+                                        element={
+                                            <DocumentsPage
+                                                workspace={activeWorkspace}
+                                                currentUserId={authData.user.id}
+                                            />
+                                        }
                                     />
                                     <Route
                                         path="/documents/:docId"
-                                        element={<DocumentsPage workspace={activeWorkspace} />}
+                                        element={
+                                            <DocumentsPage
+                                                workspace={activeWorkspace}
+                                                currentUserId={authData.user.id}
+                                            />
+                                        }
                                     />
                                     <Route
                                         path="/issues"
@@ -247,6 +324,15 @@ const App = () => {
                                     <Route
                                         path="/inbox"
                                         element={<InboxPage workspace={activeWorkspace} />}
+                                    />
+                                    <Route
+                                        path="/messages"
+                                        element={
+                                            <MessagesPage
+                                                workspace={activeWorkspace}
+                                                currentUser={authData.user}
+                                            />
+                                        }
                                     />
                                     <Route
                                         path="/settings"

@@ -12,6 +12,7 @@ import {
     Globe,
     Inbox,
     LogOut,
+    MessageSquare,
     Moon,
     PanelLeft,
     Search,
@@ -57,7 +58,8 @@ const AppShell = ({
         toggleSidebar,
         paletteOpen,
         setPaletteOpen,
-        setActiveWorkspaceId
+        setActiveWorkspaceId,
+        unreadMessages
     } = useUIStore();
     const navigate = useNavigate();
     const location = useLocation();
@@ -85,15 +87,17 @@ const AppShell = ({
 
     const unreadCount = inboxQuery.data?.unreadCount ?? 0;
 
-    // 와이어프레임 순서: 문서 -> 이슈 -> 수신함 (설정은 하단 고정)
+    // 와이어프레임 순서: 문서 -> 이슈 -> 수신함 -> 메시지 (설정은 하단 고정)
     const primaryNav = [
         { to: '/documents', label: t('nav.documents'), icon: FileText, badge: 0 },
         { to: '/issues', label: t('nav.issues'), icon: CheckSquare, badge: 0 },
-        { to: '/inbox', label: t('nav.inbox'), icon: Inbox, badge: unreadCount }
+        { to: '/inbox', label: t('nav.inbox'), icon: Inbox, badge: unreadCount },
+        { to: '/messages', label: t('nav.messages'), icon: MessageSquare, badge: unreadMessages }
     ];
 
-    // 문서 페이지는 자체 2-패널(카테고리 패널 + 에디터 패널)을 렌더링하므로 셸 래퍼 생략
-    const isDocumentsRoute = location.pathname.startsWith('/documents');
+    // 문서·메시지 페이지는 자체 2-패널을 렌더링하므로 셸 래퍼 생략
+    const isSplitPanelRoute =
+        location.pathname.startsWith('/documents') || location.pathname.startsWith('/messages');
 
     return (
         <div className="flex h-full w-full overflow-hidden bg-[var(--bg-shell)] p-2 text-[var(--text-primary)]">
@@ -311,7 +315,7 @@ const AppShell = ({
                     </div>
                 ) : null}
 
-                {isDocumentsRoute ? (
+                {isSplitPanelRoute ? (
                     <main className="flex min-h-0 flex-1 overflow-hidden">{children}</main>
                 ) : (
                     <main className="min-h-0 flex-1 overflow-y-auto rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
