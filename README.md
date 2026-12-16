@@ -1,44 +1,58 @@
-<p align="left">
-  <img src="assets/brand/consider-app-icon.svg" alt="Consider icon" width="56" height="56" />
-</p>
+**한국어** | [English](docs/readme_en.md)
 
-# Consider
+<div align="center">
+  <img src="assets/brand/consider-app-icon.svg" alt="Consider icon" width="120" height="120">
 
-An open-source, self-hosted workspace that combines a block-based document editor with a keyboard-first issue tracker.
+  <h1>Consider</h1>
 
-Consider is designed to run cleanly on low-spec personal servers (1 vCPU / 1 GB RAM, `linux/amd64`, `linux/arm64`, and Windows Docker Desktop) using only two containers: the application server and PostgreSQL.
+  <h3>
+    <strong>The Open Source Document Editor</strong>
+  </h3>
 
-## Features
+  [![GitHub release](https://img.shields.io/github/release/ConsiderApp/consider?logo=github)](https://github.com/ConsiderApp/consider/releases)
+  [![GitHub License](https://img.shields.io/github/license/ConsiderApp/consider)](https://github.com/ConsiderApp/consider/blob/main/LICENSE.txt)
+</div>
 
-- **Unified Block Editor & Issue Tracker**: Write nested documents and issue descriptions with the same Tiptap/ProseMirror block editor (12 core blocks, `/` slash menu, Markdown shortcuts, image paste/drop uploads, Korean IME safe).
-- **Native Document–Issue Linking**: Create and embed live issue cards inline via `/issue`, convert selected text into tracked issues, reference items with `#KEY` and `@doc`, and inspect automatic backlinks on both sides.
-- **Keyboard-First Issue Workflow**: List and Kanban views, single-level sub-issues, cycles with progress tracking, labels, activity timeline, comments, `Cmd/Ctrl + K` unified search, and a polled Inbox without WebSocket overhead.
-- **Pure Self-Hosted Auth (No SMTP Required)**: First-boot `/setup` wizard creates your workspace and owner account. Add members directly with initial passwords or via single-use invite links, and reset passwords via admin UI links or CLI.
-- **Low Resource Footprint**: React SPA + Hono (Node.js 26) served from one container alongside tuned PostgreSQL 16 Alpine (~75 MiB idle combined RAM, no Redis or Elasticsearch required).
-- **Data Portability & i18n**: Export/import documents in GFM Markdown, soft-delete trash with restore, automatic orphan attachment cleanup, and built-in English/Korean localization.
+Notion과 Linear를 무료로 대체할 수 있도록 블록 기반 문서 편집기와 이슈 트래커를 하나로 결합한 오픈소스 셀프 호스팅 작업공간입니다.
 
-## Quick Start (Docker Compose)
+앱 서버와 PostgreSQL 단 두 개의 컨테이너만으로 구성되어 저사양 개인 서버(`1 vCPU / 1 GB RAM`, `linux/amd64`, `linux/arm64`, Windows Docker Desktop)에서도 원활하게 실행됩니다.
 
-Supported platforms: Linux (`amd64`, `arm64` including Raspberry Pi 4/5) and Windows Docker Desktop.
+## 주요 기능
+
+- **블록 기반 문서 편집**: 12종 핵심 블록, `/` 슬래시 명령어, Markdown 단축 문법, 이미지 붙여넣기·드래그 업로드, 좌측 블록 핸들 드래그 이동, 한글 IME 안전 처리, 계층 카테고리 트리 및 상단 네비게이터 바를 제공합니다.
+- **문서–이슈 네이티브 연동**: 문서 안에서 `/issue`로 실시간 이슈 카드를 생성·임베드하고, 선택한 텍스트를 이슈로 전환하거나 `#KEY`·`@문서` 멘션 및 양방향 역링크(Backlinks)를 확인할 수 있습니다.
+- **키보드 중심 이슈 트래커**: 리스트/칸반 보드 뷰, 1단계 서브 이슈, 사이클(진행률), 라벨, 활동 타임라인·댓글, 통합 검색, 폴링 기반 수신함(Inbox)을 지원합니다.
+- **셀프 호스팅 인증**: 최초 실행 시 `/setup` 마법사로 워크스페이스와 관리자 계정을 생성하며, 관리자 직접 계정 생성·1회용 초대 링크·UI/CLI 비밀번호 재설정을 지원합니다.
+- **초경량 리소스**: React SPA + Hono(Node.js 26) 단일 앱 컨테이너와 튜닝된 PostgreSQL 16 Alpine만 사용합니다(유휴 메모리 합계 약 75 MiB).
+- **데이터 이식성**: GFM Markdown 내보내기·가져오기, 휴지통 복원, 미사용 첨부파일 자동 정리(GC).
+
+## 빠른 시작 (Docker Compose)
+
+**지원 환경**: Linux (`amd64`, Raspberry Pi 4/5 포함 `arm64`) · Windows 10/11 (Docker Desktop)
 
 ```bash
 git clone https://github.com/ConsiderApp/consider.git
 cd consider
 
 cp .env.example .env
-# Edit .env and set strong values for POSTGRES_PASSWORD and SESSION_SECRET
-# (e.g. openssl rand -hex 32)
+# .env 파일에서 POSTGRES_PASSWORD와 SESSION_SECRET에 강력한 값을 설정하세요.
+# (예: openssl rand -hex 32)
 
 docker compose -f docker/docker-compose.yml up -d
 ```
 
-Open `http://localhost:3000` in your browser. On first launch, Consider redirects to `/setup` to configure the instance, first workspace, and owner account.
+브라우저에서 `http://localhost:3000`으로 접속하세요. 첫 실행 시 자동으로 `/setup`으로 이동해 인스턴스·워크스페이스·관리자 계정 초기 설정을 진행할 수 있습니다.
 
-### HTTPS & Reverse Proxy
+### 사용자 지정 포트 · HTTPS 및 리버스 프록시
 
-Consider supports root-path or subdomain hosting (`https://consider.example.com`). Subpath hosting (`/consider`) is not supported.
+- **내부 IP + 원하는 포트로 접속** (예: `http://192.168.0.10:3999`): `.env`에서 `APP_PORT`와 `APP_URL`을 접속 주소와 동일하게 맞추고 재시작합니다.
+  ```env
+  APP_PORT=3999
+  APP_URL=http://192.168.0.10:3999
+  ```
+- **개인 도메인 + 자동 HTTPS**: 루트 도메인 또는 서브도메인(`https://consider.example.com`)을 지원합니다(서브패스 `/consider` 호스팅 미지원). `.env`에 `APP_URL=https://consider.example.com`을 설정하면 세션 쿠키의 `Secure` 플래그와 HSTS 헤더가 자동 활성화됩니다.
 
-Set `APP_URL=https://consider.example.com` in `.env` so session cookies automatically enable the `Secure` flag, then point your reverse proxy to port `3000`. Example with Caddy:
+Caddy 예시 (Let's Encrypt 인증서 자동 발급·갱신):
 
 ```caddyfile
 consider.example.com {
@@ -46,73 +60,72 @@ consider.example.com {
 }
 ```
 
-## Operations
+공유기 포트포워딩 없이 외부에서 HTTPS로 접속하려면 Cloudflare Tunnel(`cloudflared`)로 `http://127.0.0.1:3000`을 연결해도 동일하게 동작합니다.
 
-### Backup & Restore
+## 운영 가이드
+
+### 백업 및 복원
 
 ```bash
-# Create a single .tar.gz archive (PostgreSQL dump + uploads volume)
+# PostgreSQL 덤프 + uploads 볼륨을 단일 .tar.gz 아카이브로 백업
 sh scripts/backup.sh
 
-# Restore from an archive
+# 백업 아카이브에서 복원
 sh scripts/restore.sh backups/consider-backup-YYYYMMDD-HHMMSS.tar.gz
 ```
 
-### Emergency Password Reset (CLI)
+### 비밀번호 재설정 (CLI)
 
-If an administrator loses access on a server without email/SMTP:
+관리자 비밀번호를 분실한 경우:
 
 ```bash
 docker compose -f docker/docker-compose.yml exec app \
     node dist/cli/reset-password.js admin@example.com
 ```
 
-This prints a single-use password reset URL valid for 24 hours.
+24시간 동안 유효한 1회용 비밀번호 재설정 URL이 출력됩니다.
 
-## Local Development
+## 로컬 개발
 
-Prerequisites: **Node.js 26+**, **pnpm 12+**, and **Docker**.
+사전 요구 사항: **Node.js 26+**, **pnpm 12+**, **Docker**
 
 ```bash
-# 1. Start local PostgreSQL 16 Alpine
+# 1. 로컬 PostgreSQL 16 Alpine 실행
 pnpm db:up
 
-# 2. Install workspace dependencies
+# 2. 워크스페이스 의존성 설치
 pnpm install
 
-# 3. (Optional) Seed a demo workspace (demo@consider.local / consider1234)
+# 3. (선택) 데모 워크스페이스 시드 생성 (demo@consider.local / consider1234)
 pnpm db:seed
 
-# 4. Run API (:3000) and Web (:5173) concurrently
+# 4. API (:3000) 및 Web (:5173) 동시 실행
 pnpm dev
 ```
 
-### Verification Commands
+### 검증 명령어
 
 ```bash
-pnpm run check:i18n   # Verify en/ko locale key parity
-pnpm run typecheck    # TypeScript check across all packages
-pnpm run lint         # ESLint
-pnpm run test         # Vitest unit tests
-pnpm run build        # Production build (shared -> web -> server)
+pnpm run verify       # 아래 5단계 전체 일괄 검증
+pnpm run check:i18n   # en/ko 번역 키 일치 검증
+pnpm run typecheck    # 전체 패키지 TypeScript 검사
+pnpm run lint         # ESLint 검사
+pnpm run test         # Vitest 단위 테스트
+pnpm run build        # 프로덕션 빌드 (shared -> web -> server)
 ```
 
-## Tech Stack & Architecture
+## 기술 스택 및 아키텍처
 
 - **Frontend (`apps/web`)**: React 19, Vite, Tailwind CSS v4, TanStack Query, Zustand, Tiptap (ProseMirror), Lucide Icons
-- **Backend (`apps/server`)**: Node.js 26, Hono, Drizzle ORM, PostgreSQL 16 (`pg_trgm` search, `crypto.scrypt` auth)
-- **Shared (`packages/shared`)**: Zod contracts, error codes, DTO types, ProseMirror/Markdown utilities
+- **Backend (`apps/server`)**: Node.js 26, Hono, Drizzle ORM, PostgreSQL 16 (`pg_trgm` 검색, `crypto.scrypt` 인증)
+- **Shared (`packages/shared`)**: Zod 계약 스키마, 에러 코드, DTO 타입, ProseMirror/Markdown 유틸리티
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the database schema, API contracts, security invariants, and roadmap.
+DB 스키마, API 계약, 보안 규칙 및 로드맵은 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)를 참고하세요.
 
-## Contributing
+## 기여 및 보안
 
-Contributions and translations are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) before opening a pull request.
-
-## Authors
-
-- [zzansalt](https://github.com/zzansalt)
+기여와 번역 PR을 환영합니다. PR을 열기 전에 [CONTRIBUTING.md](CONTRIBUTING.md)와 [SECURITY.md](SECURITY.md)를 확인해 주세요.
 
 ## License
 
-Licensed under the Apache License, Version 2.0. See [LICENSE.txt](LICENSE.txt) for details.
+[Apache-2.0 License](LICENSE.txt)
