@@ -86,7 +86,14 @@
     "inviteLinkDesc": "7일간 유효한 1회용 초대 링크를 생성합니다",
     "generateInvite": "초대 링크 생성",
     "resetLink": "재설정 링크",
-    "resetLinkGenerated": "1회용 비밀번호 재설정 링크가 복사되었습니다"
+    "resetLinkGenerated": "1회용 비밀번호 재설정 링크가 복사되었습니다",
+    "autosaveLabel": "문서 자동 저장 주기",
+    "autosaveDesc": "설정한 주기마다 수정 내역을 하나의 버전으로 합쳐 저장합니다 (Ctrl+S로 즉시 저장)",
+    "autosave15s": "15초마다",
+    "autosave30s": "30초마다",
+    "autosave60s": "1분마다 (기본)",
+    "autosave120s": "2분마다",
+    "autosave300s": "5분마다"
   },
   "pages": {
     "documentsTitle": "문서",

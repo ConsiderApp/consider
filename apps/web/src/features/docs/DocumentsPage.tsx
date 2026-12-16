@@ -38,8 +38,9 @@ interface DocumentsPageProps {
     currentUserId: string;
 }
 
-const AUTOSAVE_DELAY_MS = 2_000;
-const LIVE_THROTTLE_MS = 350;
+const LIVE_THROTTLE_MS = 280;
+const POINTER_THROTTLE_MS = 90;
+const LOCAL_TYPING_GRACE_MS = 450;
 
 function makeDocSnapshot(title: string, contentJson: ProseMirrorDoc): string {
     return JSON.stringify({ title, contentJson });
@@ -48,7 +49,7 @@ function makeDocSnapshot(title: string, contentJson: ProseMirrorDoc): string {
 const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
     const { docId } = useParams();
     const { t, formatDate } = useI18n();
-    const { docsPanelWidth, setDocsPanelWidth } = useUIStore();
+    const { docsPanelWidth, setDocsPanelWidth, autosaveIntervalSec } = useUIStore();
     const navigate = useNavigate();
     const queryClient = useQueryClient();
 
@@ -85,10 +86,12 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
         docId: string;
         title: string;
         contentJson: ProseMirrorDoc;
-        blockIndex: number | null;
+        cursorX: number | null;
+        cursorY: number | null;
     } | null>(null);
     const lastSavedSnapshotRef = useRef<string>('');
-    const activeBlockIdxRef = useRef<number | null>(0);
+    const lastLocalInputAtRef = useRef<number>(0);
+    const cursorPosRef = useRef<{ x: number | null; y: number | null }>({ x: null, y: null });
     const presenceThrottleRef = useRef<number>(0);
     const editorRef = useRef<Editor | null>(null);
     const editorScrollRef = useRef<HTMLDivElement>(null);
@@ -264,7 +267,8 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
                 docId: targetDocId,
                 title: nextTitle,
                 contentJson: nextContent,
-                blockIndex: activeBlockIdxRef.current
+                cursorX: cursorPosRef.current.x,
+                cursorY: cursorPosRef.current.y
             };
             if (liveTimerRef.current !== null) return;
             liveTimerRef.current = window.setTimeout(() => {
@@ -277,7 +281,8 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
                     body: JSON.stringify({
                         title: pending.title,
                         contentJson: pending.contentJson,
-                        blockIndex: pending.blockIndex
+                        cursorX: pending.cursorX,
+                        cursorY: pending.cursorY
                     })
                 }).catch(() => undefined);
             }, LIVE_THROTTLE_MS);
@@ -285,12 +290,13 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
         [wsId]
     );
 
-    // 실제 스냅샷 변경이 있을 때만 2초 디바운스로 저장하고, 열람 중인 팀원에게는 즉시 라이브 중계
+    // 실제 스냅샷 변경이 있을 때만 설정된 주기(기본 1분)로 합쳐 저장하고, 열람 중인 팀원에게는 즉시 라이브 중계
     const scheduleSave = useCallback(
         (nextTitle: string, nextContent: ProseMirrorDoc) => {
             if (!activeDocId || saveState === 'conflict') {
                 return;
             }
+            lastLocalInputAtRef.current = Date.now();
             const candidate = makeDocSnapshot(nextTitle, nextContent);
             if (candidate === lastSavedSnapshotRef.current) {
                 if (saveTimerRef.current) {
@@ -305,15 +311,15 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
             sendLiveBroadcast(activeDocId, nextTitle, nextContent);
             pendingPayloadRef.current = { title: nextTitle, contentJson: nextContent };
             setSaveState('unsaved');
-            if (saveTimerRef.current) {
-                window.clearTimeout(saveTimerRef.current);
+            // 타이머가 아직 없을 때만 시작해 설정 간격(예: 1분) 동안의 수정분을 1회 버전 저장으로 합침
+            if (saveTimerRef.current === null) {
+                saveTimerRef.current = window.setTimeout(() => {
+                    saveTimerRef.current = null;
+                    void flushSave(activeDocId);
+                }, autosaveIntervalSec * 1000);
             }
-            saveTimerRef.current = window.setTimeout(() => {
-                saveTimerRef.current = null;
-                void flushSave(activeDocId);
-            }, AUTOSAVE_DELAY_MS);
         },
-        [activeDocId, flushSave, saveState, sendLiveBroadcast]
+        [activeDocId, autosaveIntervalSec, flushSave, saveState, sendLiveBroadcast]
     );
 
     // 문서 전환·탭 숨김·Ctrl/Cmd+S 시 미저장 변경분 즉시 저장
@@ -361,7 +367,8 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
         }
         let cancelled = false;
         const sendPresence = (opts: {
-            blockIndex?: number | null;
+            cursorX?: number | null;
+            cursorY?: number | null;
             isTyping?: boolean;
             leaving?: boolean;
         }) => {
@@ -380,22 +387,35 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
                 .catch(() => undefined);
         };
 
-        sendPresence({ blockIndex: activeBlockIdxRef.current, isTyping: false });
+        sendPresence({
+            cursorX: cursorPosRef.current.x,
+            cursorY: cursorPosRef.current.y,
+            isTyping: false
+        });
         const heartbeat = window.setInterval(() => {
-            sendPresence({ blockIndex: activeBlockIdxRef.current, isTyping: false });
+            sendPresence({
+                cursorX: cursorPosRef.current.x,
+                cursorY: cursorPosRef.current.y,
+                isTyping: false
+            });
         }, 15_000);
 
         const unsubscribe = subscribeWorkspaceEvents((event) => {
             if (event.type === 'doc.presence' && event.docId === activeDocId) {
                 setCollaborators(event.users.filter((u) => u.userId !== currentUserId));
             } else if (event.type === 'doc.live' && event.docId === activeDocId) {
-                // 다른 탭·멤버의 라이브 편집을 즉시 화면에 반영 (발신 탭은 서버에서 제외됨)
-                if (!pendingPayloadRef.current) {
+                // 로컬이 직전 450ms 이내 직접 타이핑 중이 아니면 미저장 상태여도 상대방 라이브 편집을 즉시 반영
+                if (Date.now() - lastLocalInputAtRef.current > LOCAL_TYPING_GRACE_MS) {
+                    const normalized = trimTrailingEmptyBlocksJson(event.contentJson);
                     setTitle(event.title);
-                    setContent(event.contentJson);
+                    setContent(normalized);
+                    setSaveState('unsaved');
+                    if (pendingPayloadRef.current) {
+                        pendingPayloadRef.current = { title: event.title, contentJson: normalized };
+                    }
                     setExternalSync((prev) => ({
                         seq: (prev?.seq ?? 0) + 1,
-                        contentJson: event.contentJson
+                        contentJson: normalized
                     }));
                 }
             } else if (event.type === 'doc.saved' && event.docId === activeDocId) {
@@ -424,13 +444,19 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
                               }
                             : prev
                 );
-                if (!pendingPayloadRef.current) {
-                    const normalized = trimTrailingEmptyBlocksJson(event.contentJson);
-                    versionRef.current = event.version;
-                    setVersion(event.version);
+                const normalized = trimTrailingEmptyBlocksJson(event.contentJson);
+                versionRef.current = event.version;
+                setVersion(event.version);
+                lastSavedSnapshotRef.current = makeDocSnapshot(event.title, normalized);
+                if (Date.now() - lastLocalInputAtRef.current > LOCAL_TYPING_GRACE_MS) {
+                    if (saveTimerRef.current) {
+                        window.clearTimeout(saveTimerRef.current);
+                        saveTimerRef.current = null;
+                    }
+                    pendingPayloadRef.current = null;
+                    setSaveState('saved');
                     setTitle(event.title);
                     setContent(normalized);
-                    lastSavedSnapshotRef.current = makeDocSnapshot(event.title, normalized);
                     setExternalSync((prev) => ({
                         seq: (prev?.seq ?? 0) + 1,
                         contentJson: normalized
@@ -451,16 +477,27 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
         };
     }, [activeDocId, currentUserId, queryClient, wsId]);
 
-    const handleBlockActivity = useCallback(
-        (blockIndex: number | null, isTyping: boolean) => {
-            activeBlockIdxRef.current = blockIndex;
+    const handlePointerMove = useCallback(
+        (x: number, y: number, isTyping: boolean) => {
+            cursorPosRef.current = { x, y };
             if (!wsId || !activeDocId) return;
             const now = Date.now();
-            if (now - presenceThrottleRef.current < 250) return;
+            if (now - presenceThrottleRef.current < POINTER_THROTTLE_MS) return;
             presenceThrottleRef.current = now;
             void apiRequest(`/api/v1/w/${wsId}/docs/${activeDocId}/presence`, {
                 method: 'POST',
-                body: JSON.stringify({ blockIndex, isTyping })
+                body: JSON.stringify({ cursorX: x, cursorY: y, isTyping })
+            }).catch(() => undefined);
+        },
+        [activeDocId, wsId]
+    );
+
+    const handleMentionUser = useCallback(
+        (targetUserId: string) => {
+            if (!wsId || !activeDocId) return;
+            void apiRequest(`/api/v1/w/${wsId}/docs/${activeDocId}/mention`, {
+                method: 'POST',
+                body: JSON.stringify({ userId: targetUserId })
             }).catch(() => undefined);
         },
         [activeDocId, wsId]
@@ -998,7 +1035,8 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
                                         editorRef={editorRef}
                                         remoteCollaborators={collaborators}
                                         externalSync={externalSync}
-                                        onBlockActivity={handleBlockActivity}
+                                        onPointerMove={handlePointerMove}
+                                        onMentionUser={handleMentionUser}
                                         onUploadStatus={setUploadStatus}
                                         onSubPageCreated={() => {
                                             queryClient.invalidateQueries({

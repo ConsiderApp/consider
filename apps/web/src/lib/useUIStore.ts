@@ -4,6 +4,8 @@ export type ThemeMode = 'dark' | 'light';
 
 const THEME_KEY = 'consider_theme';
 const WIDTHS_KEY = 'consider_panel_widths';
+const AUTOSAVE_KEY = 'consider_autosave_sec';
+const DEFAULT_AUTOSAVE_SEC = 60;
 
 interface StoredWidths {
     sidebarWidth: number;
@@ -59,12 +61,26 @@ function persistWidths(next: StoredWidths): void {
     }
 }
 
+function loadAutosaveIntervalSec(): number {
+    try {
+        const raw = Number(localStorage.getItem(AUTOSAVE_KEY));
+        if (Number.isFinite(raw) && raw >= 10 && raw <= 600) {
+            return Math.round(raw);
+        }
+    } catch {
+        // ignore
+    }
+    return DEFAULT_AUTOSAVE_SEC;
+}
+
 interface UIState extends StoredWidths {
     theme: ThemeMode;
     sidebarOpen: boolean;
     paletteOpen: boolean;
     activeWorkspaceId: string | null;
-    unreadMessages: number;
+    autosaveIntervalSec: number;
+    unreadByThread: Record<string, number>;
+    activeMessageThread: string | null;
     setTheme: (theme: ThemeMode) => void;
     toggleTheme: () => void;
     toggleSidebar: () => void;
@@ -73,12 +89,15 @@ interface UIState extends StoredWidths {
     setInspectorWidth: (width: number) => void;
     setPaletteOpen: (open: boolean) => void;
     setActiveWorkspaceId: (id: string | null) => void;
-    incrementUnreadMessages: () => void;
-    clearUnreadMessages: () => void;
+    setAutosaveIntervalSec: (sec: number) => void;
+    setActiveMessageThread: (threadKey: string | null) => void;
+    incrementUnreadThread: (threadKey: string) => void;
+    clearUnreadThread: (threadKey: string) => void;
 }
 
 const initialTheme = loadInitialTheme();
 const initialWidths = loadStoredWidths();
+const initialAutosaveSec = loadAutosaveIntervalSec();
 document.documentElement.setAttribute('data-theme', initialTheme);
 
 export const useUIStore = create<UIState>((set) => {
@@ -100,7 +119,9 @@ export const useUIStore = create<UIState>((set) => {
         ...initialWidths,
         paletteOpen: false,
         activeWorkspaceId: null,
-        unreadMessages: 0,
+        autosaveIntervalSec: initialAutosaveSec,
+        unreadByThread: {},
+        activeMessageThread: null,
         setTheme: (theme) => {
             document.documentElement.setAttribute('data-theme', theme);
             localStorage.setItem(THEME_KEY, theme);
@@ -119,8 +140,29 @@ export const useUIStore = create<UIState>((set) => {
         setInspectorWidth: (width) => updateWidth('inspectorWidth', width),
         setPaletteOpen: (open) => set({ paletteOpen: open }),
         setActiveWorkspaceId: (id) => set({ activeWorkspaceId: id }),
-        incrementUnreadMessages: () =>
-            set((state) => ({ unreadMessages: state.unreadMessages + 1 })),
-        clearUnreadMessages: () => set({ unreadMessages: 0 })
+        setAutosaveIntervalSec: (sec) => {
+            const clamped = Math.min(600, Math.max(10, Math.round(sec)));
+            try {
+                localStorage.setItem(AUTOSAVE_KEY, String(clamped));
+            } catch {
+                // ignore
+            }
+            set({ autosaveIntervalSec: clamped });
+        },
+        setActiveMessageThread: (threadKey) => set({ activeMessageThread: threadKey }),
+        incrementUnreadThread: (threadKey) =>
+            set((state) => ({
+                unreadByThread: {
+                    ...state.unreadByThread,
+                    [threadKey]: (state.unreadByThread[threadKey] ?? 0) + 1
+                }
+            })),
+        clearUnreadThread: (threadKey) =>
+            set((state) => {
+                if (!state.unreadByThread[threadKey]) return state;
+                const next = { ...state.unreadByThread };
+                delete next[threadKey];
+                return { unreadByThread: next };
+            })
     };
 });

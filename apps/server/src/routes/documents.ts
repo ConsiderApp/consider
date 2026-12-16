@@ -1,6 +1,7 @@
 import {
     createDocumentSchema,
     docLiveUpdateSchema,
+    docMentionSchema,
     docPresenceSchema,
     ERROR_CODES,
     extractMentionedUserIds,
@@ -354,23 +355,7 @@ documentRoutes.patch('/:id', async (c) => {
     const user = c.get('user');
     const body = updateDocumentSchema.parse(await c.req.json());
 
-    const { updated, notifiedUserIds } = await db.transaction(async (tx) => {
-        let prevContent: unknown = null;
-        if (body.contentJson !== undefined) {
-            const [prevRow] = await tx
-                .select({ contentJson: documents.contentJson })
-                .from(documents)
-                .where(
-                    and(
-                        eq(documents.id, docId),
-                        eq(documents.workspaceId, workspaceId),
-                        isNull(documents.deletedAt)
-                    )
-                )
-                .limit(1);
-            prevContent = prevRow?.contentJson ?? null;
-        }
-
+    const updated = await db.transaction(async (tx) => {
         const nextValues: Record<string, unknown> = {
             version: body.version + 1,
             updatedBy: user.id,
@@ -417,29 +402,12 @@ documentRoutes.patch('/:id', async (c) => {
             });
         }
 
-        let notified: string[] = [];
         if (body.contentJson !== undefined) {
             await syncEntityLinks(tx, workspaceId, 'doc', saved.id, body.contentJson);
-            notified = await insertNewMentionNotifications(
-                tx,
-                workspaceId,
-                saved.id,
-                user.id,
-                prevContent,
-                body.contentJson
-            );
         }
 
-        return { updated: saved, notifiedUserIds: notified };
+        return saved;
     });
-
-    for (const uid of notifiedUserIds) {
-        realtimeHub.broadcast(
-            workspaceId,
-            { type: 'notification.created', userId: uid },
-            { onlyUserIds: new Set([uid]) }
-        );
-    }
 
     const clientId = c.req.header('x-client-id');
     realtimeHub.broadcast(
@@ -459,7 +427,64 @@ documentRoutes.patch('/:id', async (c) => {
     return c.json({ data: serializeDocument(updated) });
 });
 
-// 실시간 문서 열람·작업 위치(블록 인덱스) 프레즌스 갱신
+// 문서 본문에서 @멤버 선택 시 저장을 기다리지 않고 즉시 Inbox 알림 발행
+documentRoutes.post('/:id/mention', async (c) => {
+    const workspaceId = c.req.param('ws')!;
+    const docId = c.req.param('id');
+    const user = c.get('user');
+    const body = docMentionSchema.parse(await c.req.json());
+
+    if (body.userId === user.id) {
+        return c.json({ data: { notified: false } });
+    }
+
+    const [[doc], [member]] = await Promise.all([
+        db
+            .select({ id: documents.id })
+            .from(documents)
+            .where(
+                and(
+                    eq(documents.id, docId),
+                    eq(documents.workspaceId, workspaceId),
+                    isNull(documents.deletedAt)
+                )
+            )
+            .limit(1),
+        db
+            .select({ userId: workspaceMembers.userId })
+            .from(workspaceMembers)
+            .where(
+                and(
+                    eq(workspaceMembers.workspaceId, workspaceId),
+                    eq(workspaceMembers.userId, body.userId)
+                )
+            )
+            .limit(1)
+    ]);
+
+    if (!doc || !member) {
+        throw new AppError(404, ERROR_CODES.NOT_FOUND);
+    }
+
+    await db.insert(notifications).values({
+        workspaceId,
+        userId: body.userId,
+        actorId: user.id,
+        kind: 'mentioned',
+        entityType: 'doc',
+        entityId: docId
+    });
+
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'notification.created', userId: body.userId },
+        { onlyUserIds: new Set([body.userId]) }
+    );
+
+    return c.json({ data: { notified: true } }, 201);
+});
+
+// 실시간 문서 열람·마우스 포인터/커서 위치 프레즌스 갱신
 documentRoutes.post('/:id/presence', async (c) => {
     const workspaceId = c.req.param('ws')!;
     const docId = c.req.param('id');
@@ -471,7 +496,8 @@ documentRoutes.post('/:id/presence', async (c) => {
         docId,
         { id: user.id, name: user.name },
         {
-            blockIndex: body.blockIndex,
+            cursorX: body.cursorX,
+            cursorY: body.cursorY,
             isTyping: body.isTyping,
             leaving: body.leaving
         }
@@ -491,7 +517,7 @@ documentRoutes.post('/:id/live', async (c) => {
         workspaceId,
         docId,
         { id: user.id, name: user.name },
-        { blockIndex: body.blockIndex ?? null, isTyping: true }
+        { cursorX: body.cursorX, cursorY: body.cursorY, isTyping: true }
     );
 
     realtimeHub.broadcast(
@@ -503,8 +529,7 @@ documentRoutes.post('/:id/live', async (c) => {
             userName: user.name,
             color: getCollaboratorColor(user.id),
             title: body.title,
-            contentJson: body.contentJson,
-            blockIndex: body.blockIndex ?? null
+            contentJson: body.contentJson
         },
         clientId ? { excludeClientId: clientId } : { excludeUserId: user.id }
     );

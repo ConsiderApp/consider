@@ -113,7 +113,8 @@ export const createMessageSchema = z.object({
 });
 
 export const docPresenceSchema = z.object({
-    blockIndex: z.number().int().min(0).nullable().optional(),
+    cursorX: z.number().finite().nullable().optional(),
+    cursorY: z.number().finite().nullable().optional(),
     isTyping: z.boolean().optional(),
     leaving: z.boolean().optional()
 });
@@ -121,14 +122,20 @@ export const docPresenceSchema = z.object({
 export const docLiveUpdateSchema = z.object({
     title: z.string().max(200),
     contentJson: proseMirrorDocSchema,
-    blockIndex: z.number().int().min(0).nullable().optional()
+    cursorX: z.number().finite().nullable().optional(),
+    cursorY: z.number().finite().nullable().optional()
+});
+
+export const docMentionSchema = z.object({
+    userId: z.string().uuid()
 });
 
 export interface DocPresenceUserDto {
     userId: string;
     name: string;
     color: string;
-    blockIndex: number | null;
+    cursorX: number | null;
+    cursorY: number | null;
     isTyping: boolean;
     updatedAt: number;
 }
@@ -153,7 +160,6 @@ export type WorkspaceRealtimeEvent =
           color: string;
           title: string;
           contentJson: ProseMirrorDoc;
-          blockIndex: number | null;
       }
     | {
           type: 'doc.saved';

@@ -120,7 +120,12 @@ export class WorkspaceRealtimeHub {
         workspaceId: string,
         docId: string,
         user: { id: string; name: string },
-        patch: { blockIndex?: number | null; isTyping?: boolean; leaving?: boolean },
+        patch: {
+            cursorX?: number | null;
+            cursorY?: number | null;
+            isTyping?: boolean;
+            leaving?: boolean;
+        },
         now = Date.now()
     ): DocPresenceUserDto[] {
         const key = this.presenceKey(workspaceId, docId);
@@ -138,8 +143,8 @@ export class WorkspaceRealtimeHub {
                 userId: user.id,
                 name: user.name,
                 color: getCollaboratorColor(user.id),
-                blockIndex:
-                    patch.blockIndex !== undefined ? patch.blockIndex : (prev?.blockIndex ?? null),
+                cursorX: patch.cursorX !== undefined ? patch.cursorX : (prev?.cursorX ?? null),
+                cursorY: patch.cursorY !== undefined ? patch.cursorY : (prev?.cursorY ?? null),
                 isTyping: patch.isTyping ?? false,
                 updatedAt: now
             });

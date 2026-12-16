@@ -65,6 +65,7 @@ import {
 
 const lowlight = createLowlight(common);
 const BLOCK_DRAG_MIME = 'application/x-consider-block';
+const EMPTY_COLLABORATORS: DocPresenceUserDto[] = [];
 
 interface SlashState {
     open: boolean;
@@ -103,20 +104,12 @@ interface BlockEditorProps {
     onChange: (nextContent: ProseMirrorDoc) => void;
     onUploadStatus?: (status: 'idle' | 'uploading' | 'error') => void;
     onSubPageCreated?: (created: DocumentDetailDto) => void;
-    onBlockActivity?: (blockIndex: number | null, isTyping: boolean) => void;
+    onMentionUser?: (userId: string) => void;
+    onPointerMove?: (x: number, y: number, isTyping: boolean) => void;
     remoteCollaborators?: DocPresenceUserDto[];
     externalSync?: { seq: number; contentJson: ProseMirrorDoc } | null;
     editorRef?: React.MutableRefObject<Editor | null>;
     enableIssueIntegration?: boolean;
-}
-
-interface CollaboratorMarker {
-    userId: string;
-    name: string;
-    color: string;
-    isTyping: boolean;
-    top: number;
-    height: number;
 }
 
 const BlockEditor = ({
@@ -126,8 +119,9 @@ const BlockEditor = ({
     onChange,
     onUploadStatus,
     onSubPageCreated,
-    onBlockActivity,
-    remoteCollaborators = [],
+    onMentionUser,
+    onPointerMove,
+    remoteCollaborators = EMPTY_COLLABORATORS,
     externalSync = null,
     editorRef,
     enableIssueIntegration = true
@@ -142,13 +136,14 @@ const BlockEditor = ({
     const applyingRemoteRef = useRef(false);
     const onChangeRef = useRef(onChange);
     onChangeRef.current = onChange;
-    const onBlockActivityRef = useRef(onBlockActivity);
-    onBlockActivityRef.current = onBlockActivity;
+    const onPointerMoveRef = useRef(onPointerMove);
+    onPointerMoveRef.current = onPointerMove;
+    const onMentionUserRef = useRef(onMentionUser);
+    onMentionUserRef.current = onMentionUser;
 
     const [gutter, setGutter] = useState<GutterState>({ visible: false, top: 0, blockIndex: 0 });
     const [blockMenuOpen, setBlockMenuOpen] = useState(false);
     const [dropIndicator, setDropIndicator] = useState<DropIndicatorState | null>(null);
-    const [collabMarkers, setCollabMarkers] = useState<CollaboratorMarker[]>([]);
 
     const [slash, setSlash] = useState<SlashState>({
         open: false,
@@ -356,16 +351,26 @@ const BlockEditor = ({
                 onChangeRef.current(trimTrailingEmptyBlocksJson(ed.getJSON() as ProseMirrorDoc));
                 detectTriggers(ed);
                 syncGutterToSelection(ed);
-                const idx = ed.state.selection.$from.depth >= 1 ? ed.state.selection.$from.index(0) : 0;
-                onBlockActivityRef.current?.(idx, true);
+                const wrapper = containerRef.current;
+                if (wrapper && onPointerMoveRef.current) {
+                    try {
+                        const coords = ed.view.coordsAtPos(ed.state.selection.from);
+                        const wRect = wrapper.getBoundingClientRect();
+                        onPointerMoveRef.current(
+                            Math.round(coords.left - wRect.left),
+                            Math.round(coords.top - wRect.top),
+                            true
+                        );
+                    } catch {
+                        // ignore transient pos lookup errors
+                    }
+                }
             },
             onSelectionUpdate: ({ editor: ed }) => {
                 if (applyingRemoteRef.current) return;
                 pruneTrailingEmptyBlocks(ed, false);
                 detectTriggers(ed);
                 syncGutterToSelection(ed);
-                const idx = ed.state.selection.$from.depth >= 1 ? ed.state.selection.$from.index(0) : 0;
-                onBlockActivityRef.current?.(idx, false);
             },
             onBlur: ({ editor: ed }) => {
                 pruneTrailingEmptyBlocks(ed, true);
@@ -454,6 +459,8 @@ const BlockEditor = ({
         };
         const onEnd = () => {
             isComposingRef.current = false;
+            // 한글 IME 조합이 끝난 직후 @멤버/문서 멘션과 / 슬래시 트리거를 다시 감지
+            requestAnimationFrame(() => detectTriggers(editor));
         };
         dom.addEventListener('compositionstart', onStart);
         dom.addEventListener('compositionend', onEnd);
@@ -461,7 +468,7 @@ const BlockEditor = ({
             dom.removeEventListener('compositionstart', onStart);
             dom.removeEventListener('compositionend', onEnd);
         };
-    }, [editor]);
+    }, [detectTriggers, editor]);
 
     useEffect(() => {
         if (!editor || !externalSync) return;
@@ -472,37 +479,6 @@ const BlockEditor = ({
             applyingRemoteRef.current = false;
         }
     }, [editor, externalSync]);
-
-    // 다른 협업자가 현재 작업 중인 블록 위치를 계산해 색상 강조 바·이름 칩 표시
-    useEffect(() => {
-        const wrapper = containerRef.current;
-        if (!wrapper || remoteCollaborators.length === 0) {
-            setCollabMarkers([]);
-            return;
-        }
-        const raf = requestAnimationFrame(() => {
-            const pmRoot = wrapper.querySelector('.ProseMirror');
-            if (!pmRoot) return;
-            const wRect = wrapper.getBoundingClientRect();
-            const next: CollaboratorMarker[] = [];
-            for (const collab of remoteCollaborators) {
-                if (collab.blockIndex === null || collab.blockIndex < 0) continue;
-                const el = pmRoot.children[collab.blockIndex] ?? pmRoot.lastElementChild;
-                if (!(el instanceof HTMLElement)) continue;
-                const r = el.getBoundingClientRect();
-                next.push({
-                    userId: collab.userId,
-                    name: collab.name,
-                    color: collab.color,
-                    isTyping: collab.isTyping,
-                    top: Math.max(0, r.top - wRect.top),
-                    height: Math.max(24, r.height)
-                });
-            }
-            setCollabMarkers(next);
-        });
-        return () => cancelAnimationFrame(raf);
-    }, [remoteCollaborators, externalSync]);
 
     useEffect(() => {
         if (!mention.open || !workspaceId) {
@@ -591,15 +567,21 @@ const BlockEditor = ({
         [editor, getTopLevelRange]
     );
 
-    // 블록 본문뿐 아니라 좌측 거터 영역에 마우스를 올려도 가장 가까운 블록 핸들을 표시
+    // 블록 본문뿐 아니라 좌측 거터 영역에 마우스를 올려도 가장 가까운 블록 핸들을 표시 + 협업 포인터 좌표 공유
     const handleWrapperMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-        if (blockMenuOpen || dragBlockIdxRef.current !== null) return;
         const wrapper = containerRef.current;
         if (!wrapper) return;
+        const wRect = wrapper.getBoundingClientRect();
+        onPointerMoveRef.current?.(
+            Math.round(e.clientX - wRect.left),
+            Math.round(e.clientY - wRect.top),
+            false
+        );
+
+        if (blockMenuOpen || dragBlockIdxRef.current !== null) return;
         const pmRoot = wrapper.querySelector('.ProseMirror');
         if (!pmRoot) return;
 
-        const wRect = wrapper.getBoundingClientRect();
         const children = Array.from(pmRoot.children);
         let bestIdx = -1;
         let bestTop = 0;
@@ -880,6 +862,9 @@ const BlockEditor = ({
                     label: hit.entityType === 'issue' ? (hit.key ?? hit.title) : hit.title
                 })
                 .run();
+            if (hit.entityType === 'user') {
+                onMentionUserRef.current?.(hit.id);
+            }
             setMention((prev) => ({ ...prev, open: false }));
         },
         [editor, mention.from, mention.to, mentionHits]
@@ -1079,28 +1064,44 @@ const BlockEditor = ({
             }}
             className="consider-editor relative -ml-6 pl-[72px]"
         >
-            {/* 다른 멤버가 실시간 작업 중인 블록 색상 표시 + 이름 태그 */}
-            {collabMarkers.map((m) => (
-                <div
-                    key={m.userId}
-                    style={{ top: m.top, height: m.height }}
-                    className="pointer-events-none absolute right-0 left-[64px] z-10"
-                >
+            {/* 다른 협업자의 실시간 마우스 포인터/커서 위치 + 색상 이름 태그 */}
+            {remoteCollaborators.map((collab) =>
+                collab.cursorX !== null && collab.cursorY !== null ? (
                     <div
-                        style={{ backgroundColor: m.color }}
-                        className="absolute top-0 bottom-0 left-0 w-[3px] rounded-full opacity-90"
-                    />
-                    <span
-                        style={{ backgroundColor: m.color }}
-                        className="absolute -top-2.5 right-0 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium text-white shadow-xs"
+                        key={collab.userId}
+                        style={{
+                            transform: `translate3d(${collab.cursorX}px, ${collab.cursorY}px, 0)`
+                        }}
+                        className="pointer-events-none absolute top-0 left-0 z-30 transition-transform duration-100 ease-out"
                     >
-                        {m.isTyping ? (
-                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
-                        ) : null}
-                        {m.name}
-                    </span>
-                </div>
-            ))}
+                        <svg
+                            width="14"
+                            height="16"
+                            viewBox="0 0 14 16"
+                            fill="none"
+                            aria-hidden="true"
+                            className="drop-shadow-xs"
+                        >
+                            <path
+                                d="M1 1L12.5 7.2L7.1 8.9L5.2 14.5L1 1Z"
+                                fill={collab.color}
+                                stroke="#ffffff"
+                                strokeWidth="1.2"
+                                strokeLinejoin="round"
+                            />
+                        </svg>
+                        <span
+                            style={{ backgroundColor: collab.color }}
+                            className="ml-3 -mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium whitespace-nowrap text-white shadow-xs"
+                        >
+                            {collab.isTyping ? (
+                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
+                            ) : null}
+                            {collab.name}
+                        </span>
+                    </div>
+                ) : null
+            )}
 
             {/* 블록 드래그 중 삽입 위치 표시선 */}
             {dropIndicator ? (

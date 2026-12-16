@@ -86,7 +86,14 @@
     "inviteLinkDesc": "Generate a single-use link valid for 7 days",
     "generateInvite": "Generate invite link",
     "resetLink": "Reset link",
-    "resetLinkGenerated": "One-time password reset link copied"
+    "resetLinkGenerated": "One-time password reset link copied",
+    "autosaveLabel": "Document auto-save interval",
+    "autosaveDesc": "Coalesce edits into one saved version per interval (Ctrl+S saves immediately)",
+    "autosave15s": "Every 15 seconds",
+    "autosave30s": "Every 30 seconds",
+    "autosave60s": "Every 1 minute (default)",
+    "autosave120s": "Every 2 minutes",
+    "autosave300s": "Every 5 minutes"
   },
   "pages": {
     "documentsTitle": "Documents",

@@ -9,6 +9,7 @@ import { Copy, KeyRound, Link2, Trash2, UserPlus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/index.js';
 import { ApiClientError, apiRequest } from '../../lib/apiClient.js';
+import { useUIStore } from '../../lib/useUIStore.js';
 
 interface SettingsPageProps {
     user: SessionUserDto;
@@ -18,6 +19,7 @@ interface SettingsPageProps {
 
 const SettingsPage = ({ user, workspace, onProfileUpdated }: SettingsPageProps) => {
     const { t, setLocale, formatDate } = useI18n();
+    const { autosaveIntervalSec, setAutosaveIntervalSec } = useUIStore();
     const queryClient = useQueryClient();
 
     const isAdmin = workspace?.role === 'owner' || workspace?.role === 'admin';
@@ -244,6 +246,31 @@ const SettingsPage = ({ user, workspace, onProfileUpdated }: SettingsPageProps) 
                             </button>
                         </div>
                     </form>
+
+                    <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+                        <div className="flex flex-wrap items-center justify-between gap-4">
+                            <div>
+                                <h2 className="text-[15px] font-medium text-[var(--text-primary)]">
+                                    {t('settings.autosaveLabel')}
+                                </h2>
+                                <p className="mt-1 text-[12px] text-[var(--text-muted)]">
+                                    {t('settings.autosaveDesc')}
+                                </p>
+                            </div>
+                            <select
+                                aria-label={t('settings.autosaveLabel')}
+                                value={autosaveIntervalSec}
+                                onChange={(e) => setAutosaveIntervalSec(Number(e.target.value))}
+                                className="h-9 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[13px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                            >
+                                <option value={15}>{t('settings.autosave15s')}</option>
+                                <option value={30}>{t('settings.autosave30s')}</option>
+                                <option value={60}>{t('settings.autosave60s')}</option>
+                                <option value={120}>{t('settings.autosave120s')}</option>
+                                <option value={300}>{t('settings.autosave300s')}</option>
+                            </select>
+                        </div>
+                    </div>
 
                     <form
                         onSubmit={handleChangePassword}

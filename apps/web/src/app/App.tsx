@@ -81,7 +81,7 @@ interface AuthMeResponse {
 
 const App = () => {
     const { t, setLocale } = useI18n();
-    const { activeWorkspaceId, setActiveWorkspaceId, incrementUnreadMessages } = useUIStore();
+    const { activeWorkspaceId, setActiveWorkspaceId, incrementUnreadThread } = useUIStore();
     const queryClient = useQueryClient();
     const navigate = useNavigate();
     const location = useLocation();
@@ -206,14 +206,18 @@ const App = () => {
                     });
                 }
             } else if (event.type === 'message.created') {
-                if (
-                    event.message.senderId !== currentUserId &&
-                    !pathnameRef.current.startsWith('/messages')
-                ) {
-                    incrementUnreadMessages();
-                    void queryClient.invalidateQueries({
-                        queryKey: ['messages', currentWorkspaceId]
-                    });
+                const msg = event.message;
+                if (msg.senderId !== currentUserId) {
+                    const threadKey = msg.recipientId === null ? 'team' : msg.senderId;
+                    const viewingSameThread =
+                        pathnameRef.current.startsWith('/messages') &&
+                        useUIStore.getState().activeMessageThread === threadKey;
+                    if (!viewingSameThread) {
+                        incrementUnreadThread(threadKey);
+                        void queryClient.invalidateQueries({
+                            queryKey: ['messages', currentWorkspaceId, threadKey]
+                        });
+                    }
                 }
             }
         });
@@ -225,7 +229,7 @@ const App = () => {
         currentUserId,
         currentWorkspaceId,
         forceSignOutLocal,
-        incrementUnreadMessages,
+        incrementUnreadThread,
         queryClient
     ]);
 

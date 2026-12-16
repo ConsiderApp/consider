@@ -17,9 +17,28 @@ interface MessagesPageProps {
     currentUser: SessionUserDto;
 }
 
+const AVATAR_COLORS = [
+    '#3b82f6',
+    '#10b981',
+    '#f59e0b',
+    '#ec4899',
+    '#8b5cf6',
+    '#06b6d4',
+    '#f97316',
+    '#84cc16'
+] as const;
+
+function senderColor(userId: string): string {
+    let hash = 0;
+    for (let i = 0; i < userId.length; i++) {
+        hash = (hash * 31 + userId.charCodeAt(i)) >>> 0;
+    }
+    return AVATAR_COLORS[hash % AVATAR_COLORS.length]!;
+}
+
 const MessagesPage = ({ workspace, currentUser }: MessagesPageProps) => {
     const { t, formatDate } = useI18n();
-    const { clearUnreadMessages } = useUIStore();
+    const { unreadByThread, setActiveMessageThread, clearUnreadThread } = useUIStore();
     const queryClient = useQueryClient();
     const wsId = workspace?.id ?? '';
 
@@ -27,9 +46,16 @@ const MessagesPage = ({ workspace, currentUser }: MessagesPageProps) => {
     const [draft, setDraft] = useState('');
     const bottomRef = useRef<HTMLDivElement>(null);
 
+    const activeThreadKey = peerId ?? 'team';
+
+    // 실제로 해당 스레드(전체 채팅 또는 특정 DM 상대)를 열었을 때만 그 스레드의 미확인 배지 해제
     useEffect(() => {
-        clearUnreadMessages();
-    }, [clearUnreadMessages]);
+        setActiveMessageThread(activeThreadKey);
+        clearUnreadThread(activeThreadKey);
+        return () => {
+            setActiveMessageThread(null);
+        };
+    }, [activeThreadKey, clearUnreadThread, setActiveMessageThread]);
 
     const membersQuery = useQuery({
         queryKey: ['workspace-members', wsId],
@@ -37,7 +63,7 @@ const MessagesPage = ({ workspace, currentUser }: MessagesPageProps) => {
         enabled: Boolean(wsId)
     });
 
-    const queryKey = useMemo(() => ['messages', wsId, peerId ?? 'team'], [peerId, wsId]);
+    const queryKey = useMemo(() => ['messages', wsId, activeThreadKey], [activeThreadKey, wsId]);
 
     const messagesQuery = useQuery({
         queryKey,
@@ -63,7 +89,7 @@ const MessagesPage = ({ workspace, currentUser }: MessagesPageProps) => {
         }
     });
 
-    // SSE 실시간 메시지 수신 시 현재 열려 있는 채널/DM 스레드에 즉시 반영
+    // SSE 실시간 메시지 수신 시 해당 스레드 캐시에 즉시 반영 (열려 있는 스레드만 읽음 유지)
     useEffect(() => {
         if (!wsId) return;
         return subscribeWorkspaceEvents((event) => {
@@ -71,14 +97,13 @@ const MessagesPage = ({ workspace, currentUser }: MessagesPageProps) => {
             const msg = event.message;
             if (msg.workspaceId !== wsId) return;
 
-            const targetKey =
+            const threadKey =
                 msg.recipientId === null
-                    ? ['messages', wsId, 'team']
-                    : [
-                          'messages',
-                          wsId,
-                          msg.senderId === currentUser.id ? msg.recipientId : msg.senderId
-                      ];
+                    ? 'team'
+                    : msg.senderId === currentUser.id
+                      ? msg.recipientId
+                      : msg.senderId;
+            const targetKey = ['messages', wsId, threadKey];
 
             const existing = queryClient.getQueryData<MessageDto[]>(targetKey);
             if (existing) {
@@ -89,9 +114,8 @@ const MessagesPage = ({ workspace, currentUser }: MessagesPageProps) => {
             } else {
                 void queryClient.invalidateQueries({ queryKey: targetKey });
             }
-            clearUnreadMessages();
         });
-    }, [clearUnreadMessages, currentUser.id, queryClient, wsId]);
+    }, [currentUser.id, queryClient, wsId]);
 
     const messages = useMemo(() => messagesQuery.data ?? [], [messagesQuery.data]);
     const peers = useMemo(
@@ -115,6 +139,8 @@ const MessagesPage = ({ workspace, currentUser }: MessagesPageProps) => {
         return null;
     }
 
+    const teamUnread = unreadByThread.team ?? 0;
+
     return (
         <div className="flex h-full min-h-0 w-full gap-2">
             {/* 좌측 채널 · 멤버 DM 목록 패널 */}
@@ -129,14 +155,25 @@ const MessagesPage = ({ workspace, currentUser }: MessagesPageProps) => {
                     <button
                         type="button"
                         onClick={() => setPeerId(null)}
-                        className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-[8px] border px-2.5 text-left text-[13px] ${
+                        className={`flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] border px-2.5 text-left text-[13px] ${
                             peerId === null
                                 ? 'border-[var(--border-hairline)] bg-[var(--bg-raised)] font-medium text-[var(--text-primary)]'
                                 : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-raised)]/60 hover:text-[var(--text-primary)]'
                         }`}
                     >
-                        <Hash size={14} strokeWidth={1.5} className="shrink-0 text-[var(--text-muted)]" />
-                        <span className="truncate">{t('messages.teamChannel')}</span>
+                        <span className="flex min-w-0 items-center gap-2">
+                            <Hash
+                                size={14}
+                                strokeWidth={1.5}
+                                className="shrink-0 text-[var(--text-muted)]"
+                            />
+                            <span className="truncate">{t('messages.teamChannel')}</span>
+                        </span>
+                        {teamUnread > 0 ? (
+                            <span className="font-mono-tabular flex h-4 min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-medium text-white">
+                                {teamUnread}
+                            </span>
+                        ) : null}
                     </button>
 
                     <div className="mt-5 border-b border-[var(--border-hairline)] px-2 pb-1.5 text-[11px] font-medium text-[var(--text-muted)]">
@@ -151,23 +188,34 @@ const MessagesPage = ({ workspace, currentUser }: MessagesPageProps) => {
                         ) : (
                             peers.map((member) => {
                                 const active = peerId === member.userId;
+                                const dmUnread = unreadByThread[member.userId] ?? 0;
                                 return (
                                     <button
                                         key={member.userId}
                                         type="button"
                                         onClick={() => setPeerId(member.userId)}
-                                        className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-[8px] border px-2.5 text-left text-[13px] ${
+                                        className={`flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] border px-2.5 text-left text-[13px] ${
                                             active
                                                 ? 'border-[var(--border-hairline)] bg-[var(--bg-raised)] font-medium text-[var(--text-primary)]'
                                                 : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-raised)]/60 hover:text-[var(--text-primary)]'
                                         }`}
                                     >
-                                        <User
-                                            size={14}
-                                            strokeWidth={1.5}
-                                            className="shrink-0 text-[var(--text-muted)]"
-                                        />
-                                        <span className="truncate">{member.name}</span>
+                                        <span className="flex min-w-0 items-center gap-2">
+                                            <span
+                                                style={{
+                                                    backgroundColor: senderColor(member.userId)
+                                                }}
+                                                className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-medium text-white"
+                                            >
+                                                {member.name.slice(0, 1).toUpperCase()}
+                                            </span>
+                                            <span className="truncate">{member.name}</span>
+                                        </span>
+                                        {dmUnread > 0 ? (
+                                            <span className="font-mono-tabular flex h-4 min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-medium text-white">
+                                                {dmUnread}
+                                            </span>
+                                        ) : null}
                                     </button>
                                 );
                             })
@@ -215,30 +263,48 @@ const MessagesPage = ({ workspace, currentUser }: MessagesPageProps) => {
                             {t('messages.empty')}
                         </div>
                     ) : (
-                        <div className="mx-auto flex max-w-[780px] flex-col gap-3">
+                        <div className="mx-auto flex max-w-[780px] flex-col gap-3.5">
                             {messages.map((msg) => {
                                 const isMine = msg.senderId === currentUser.id;
+                                const avatarBg = senderColor(msg.senderId);
                                 return (
                                     <div
                                         key={msg.id}
-                                        className={`flex flex-col ${
-                                            isMine ? 'items-end' : 'items-start'
+                                        className={`flex items-end gap-2 ${
+                                            isMine ? 'justify-end' : 'justify-start'
                                         }`}
                                     >
-                                        <div className="mb-1 flex items-center gap-2 px-1 text-[11px] text-[var(--text-muted)]">
-                                            <span className="font-medium text-[var(--text-secondary)]">
-                                                {msg.senderName}
+                                        {!isMine ? (
+                                            <span
+                                                style={{ backgroundColor: avatarBg }}
+                                                className="mb-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-medium text-white"
+                                            >
+                                                {msg.senderName.slice(0, 1).toUpperCase()}
                                             </span>
-                                            <span>{formatDate(msg.createdAt)}</span>
-                                        </div>
+                                        ) : null}
+
                                         <div
-                                            className={`max-w-[75%] rounded-[12px] border px-3.5 py-2 text-[13px] leading-[1.55] whitespace-pre-wrap break-words ${
-                                                isMine
-                                                    ? 'border-[var(--accent)]/30 bg-[var(--accent)]/12 text-[var(--text-primary)]'
-                                                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                                            className={`flex max-w-[72%] flex-col ${
+                                                isMine ? 'items-end' : 'items-start'
                                             }`}
                                         >
-                                            {msg.body}
+                                            <div className="mb-1 flex items-center gap-2 px-1 text-[11px] text-[var(--text-muted)]">
+                                                {!isMine ? (
+                                                    <span className="font-medium text-[var(--text-primary)]">
+                                                        {msg.senderName}
+                                                    </span>
+                                                ) : null}
+                                                <span>{formatDate(msg.createdAt)}</span>
+                                            </div>
+                                            <div
+                                                className={`px-3.5 py-2 text-[13px] leading-[1.55] whitespace-pre-wrap break-words ${
+                                                    isMine
+                                                        ? 'rounded-[14px] rounded-br-[4px] bg-[var(--accent)] text-white'
+                                                        : 'rounded-[14px] rounded-bl-[4px] border border-[var(--border-strong)] bg-[var(--bg-raised)] text-[var(--text-primary)]'
+                                                }`}
+                                            >
+                                                {msg.body}
+                                            </div>
                                         </div>
                                     </div>
                                 );

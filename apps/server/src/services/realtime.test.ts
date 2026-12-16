@@ -15,11 +15,12 @@ describe('WorkspaceRealtimeHub', () => {
             'ws1',
             'doc1',
             { id: 'user-a', name: 'Alice' },
-            { blockIndex: 2, isTyping: true }
+            { cursorX: 120, cursorY: 64, isTyping: true }
         );
         expect(users).toHaveLength(1);
         expect(users[0]?.color).toBe(getCollaboratorColor('user-a'));
-        expect(users[0]?.blockIndex).toBe(2);
+        expect(users[0]?.cursorX).toBe(120);
+        expect(users[0]?.cursorY).toBe(64);
         expect(eventsB.at(-1)).toMatchObject({ type: 'doc.presence', docId: 'doc1' });
 
         unsubA();

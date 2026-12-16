@@ -59,7 +59,7 @@ const AppShell = ({
         paletteOpen,
         setPaletteOpen,
         setActiveWorkspaceId,
-        unreadMessages
+        unreadByThread
     } = useUIStore();
     const navigate = useNavigate();
     const location = useLocation();
@@ -86,13 +86,14 @@ const AppShell = ({
     });
 
     const unreadCount = inboxQuery.data?.unreadCount ?? 0;
+    const totalUnreadMessages = Object.values(unreadByThread).reduce((sum, n) => sum + n, 0);
 
     // 와이어프레임 순서: 문서 -> 이슈 -> 수신함 -> 메시지 (설정은 하단 고정)
     const primaryNav = [
         { to: '/documents', label: t('nav.documents'), icon: FileText, badge: 0 },
         { to: '/issues', label: t('nav.issues'), icon: CheckSquare, badge: 0 },
         { to: '/inbox', label: t('nav.inbox'), icon: Inbox, badge: unreadCount },
-        { to: '/messages', label: t('nav.messages'), icon: MessageSquare, badge: unreadMessages }
+        { to: '/messages', label: t('nav.messages'), icon: MessageSquare, badge: totalUnreadMessages }
     ];
 
     // 문서·메시지 페이지는 자체 2-패널을 렌더링하므로 셸 래퍼 생략
