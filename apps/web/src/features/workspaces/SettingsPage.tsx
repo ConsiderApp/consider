@@ -19,7 +19,12 @@ interface SettingsPageProps {
 
 const SettingsPage = ({ user, workspace, onProfileUpdated }: SettingsPageProps) => {
     const { t, setLocale, formatDate } = useI18n();
-    const { autosaveIntervalSec, setAutosaveIntervalSec } = useUIStore();
+    const {
+        autosaveDebounceMs,
+        setAutosaveDebounceMs,
+        autosaveIntervalSec,
+        setAutosaveIntervalSec
+    } = useUIStore();
     const queryClient = useQueryClient();
 
     const isAdmin = workspace?.role === 'owner' || workspace?.role === 'admin';
@@ -247,28 +252,52 @@ const SettingsPage = ({ user, workspace, onProfileUpdated }: SettingsPageProps) 
                         </div>
                     </form>
 
-                    <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+                    <div className="flex flex-col gap-4 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
                         <div className="flex flex-wrap items-center justify-between gap-4">
                             <div>
                                 <h2 className="text-[15px] font-medium text-[var(--text-primary)]">
-                                    {t('settings.autosaveLabel')}
+                                    {t('settings.autosaveDebounceLabel')}
                                 </h2>
                                 <p className="mt-1 text-[12px] text-[var(--text-muted)]">
-                                    {t('settings.autosaveDesc')}
+                                    {t('settings.autosaveDebounceDesc')}
                                 </p>
                             </div>
                             <select
-                                aria-label={t('settings.autosaveLabel')}
-                                value={autosaveIntervalSec}
-                                onChange={(e) => setAutosaveIntervalSec(Number(e.target.value))}
+                                aria-label={t('settings.autosaveDebounceLabel')}
+                                value={autosaveDebounceMs}
+                                onChange={(e) => setAutosaveDebounceMs(Number(e.target.value))}
                                 className="h-9 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[13px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
                             >
-                                <option value={15}>{t('settings.autosave15s')}</option>
-                                <option value={30}>{t('settings.autosave30s')}</option>
-                                <option value={60}>{t('settings.autosave60s')}</option>
-                                <option value={120}>{t('settings.autosave120s')}</option>
-                                <option value={300}>{t('settings.autosave300s')}</option>
+                                <option value={500}>{t('settings.debounce500ms')}</option>
+                                <option value={1000}>{t('settings.debounce1000ms')}</option>
+                                <option value={2000}>{t('settings.debounce2000ms')}</option>
+                                <option value={3000}>{t('settings.debounce3000ms')}</option>
                             </select>
+                        </div>
+
+                        <div className="border-t border-[var(--border-hairline)] pt-4">
+                            <div className="flex flex-wrap items-center justify-between gap-4">
+                                <div>
+                                    <h2 className="text-[15px] font-medium text-[var(--text-primary)]">
+                                        {t('settings.autosaveLabel')}
+                                    </h2>
+                                    <p className="mt-1 text-[12px] text-[var(--text-muted)]">
+                                        {t('settings.autosaveDesc')}
+                                    </p>
+                                </div>
+                                <select
+                                    aria-label={t('settings.autosaveLabel')}
+                                    value={autosaveIntervalSec}
+                                    onChange={(e) => setAutosaveIntervalSec(Number(e.target.value))}
+                                    className="h-9 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[13px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                                >
+                                    <option value={15}>{t('settings.autosave15s')}</option>
+                                    <option value={30}>{t('settings.autosave30s')}</option>
+                                    <option value={60}>{t('settings.autosave60s')}</option>
+                                    <option value={120}>{t('settings.autosave120s')}</option>
+                                    <option value={300}>{t('settings.autosave300s')}</option>
+                                </select>
+                            </div>
                         </div>
                     </div>
 

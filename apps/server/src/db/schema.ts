@@ -111,6 +111,30 @@ export const documents = pgTable(
     (t) => [index('idx_documents_workspace_parent').on(t.workspaceId, t.parentId)]
 );
 
+export const documentVersions = pgTable(
+    'document_versions',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        workspaceId: uuid('workspace_id')
+            .notNull()
+            .references(() => workspaces.id, { onDelete: 'cascade' }),
+        documentId: uuid('document_id')
+            .notNull()
+            .references(() => documents.id, { onDelete: 'cascade' }),
+        versionNumber: integer('version_number').notNull(),
+        title: text('title').notNull().default(''),
+        contentJson: jsonb('content_json').notNull(),
+        contentHash: text('content_hash').notNull(),
+        editedBy: uuid('edited_by').references(() => users.id, { onDelete: 'set null' }),
+        restoredFromVersion: integer('restored_from_version'),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+    },
+    (t) => [
+        uniqueIndex('uq_document_versions_doc_num').on(t.documentId, t.versionNumber),
+        index('idx_document_versions_doc_created').on(t.documentId, t.createdAt)
+    ]
+);
+
 export const cycles = pgTable('cycles', {
     id: uuid('id').primaryKey().defaultRandom(),
     workspaceId: uuid('workspace_id')

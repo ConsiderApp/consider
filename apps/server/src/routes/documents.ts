@@ -10,13 +10,14 @@ import {
     markdownToProsemirror,
     moveDocumentSchema,
     prosemirrorToMarkdown,
+    restoreDocumentVersionSchema,
     updateDocumentSchema,
     type ProseMirrorDoc
 } from '@consider/shared';
 import { and, asc, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { db } from '../db/client.js';
-import { documents, notifications, workspaceMembers } from '../db/schema.js';
+import { documentVersions, documents, notifications, users, workspaceMembers } from '../db/schema.js';
 import {
     requireAuth,
     requireWorkspaceRole,
@@ -24,6 +25,11 @@ import {
 } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
 import { syncEntityLinks } from '../services/doc-links.js';
+import {
+    computeDocumentContentHash,
+    maybeRecordVersionOnSave,
+    recordDocumentVersion
+} from '../services/document-versions.js';
 import { getCollaboratorColor, realtimeHub } from '../services/realtime.js';
 import { sanitizeFilename } from '../services/upload-security.js';
 
@@ -235,6 +241,15 @@ documentRoutes.post('/', async (c) => {
             .returning();
 
         await syncEntityLinks(tx, workspaceId, 'doc', doc!.id, contentJson);
+        if (doc!.parentId !== null) {
+            await recordDocumentVersion(tx, {
+                workspaceId,
+                documentId: doc!.id,
+                title: doc!.title,
+                contentJson,
+                editedBy: user.id
+            });
+        }
         const notified = await insertNewMentionNotifications(
             tx,
             workspaceId,
@@ -293,6 +308,15 @@ documentRoutes.post('/import-markdown', async (c) => {
             .returning();
 
         await syncEntityLinks(tx, workspaceId, 'doc', inserted!.id, doc);
+        if (inserted!.parentId !== null) {
+            await recordDocumentVersion(tx, {
+                workspaceId,
+                documentId: inserted!.id,
+                title: inserted!.title,
+                contentJson: doc,
+                editedBy: user.id
+            });
+        }
         return inserted!;
     });
 
@@ -349,13 +373,280 @@ documentRoutes.get('/:id', async (c) => {
     return c.json({ data: serializeDocument(doc) });
 });
 
+documentRoutes.get('/:id/versions', async (c) => {
+    const workspaceId = c.req.param('ws')!;
+    const docId = c.req.param('id');
+
+    const [doc] = await db
+        .select()
+        .from(documents)
+        .where(and(eq(documents.id, docId), eq(documents.workspaceId, workspaceId)))
+        .limit(1);
+
+    if (!doc) {
+        throw new AppError(404, ERROR_CODES.NOT_FOUND);
+    }
+
+    const fetchVersions = () =>
+        db
+            .select({
+                id: documentVersions.id,
+                documentId: documentVersions.documentId,
+                versionNumber: documentVersions.versionNumber,
+                title: documentVersions.title,
+                editedBy: documentVersions.editedBy,
+                editorName: users.name,
+                restoredFromVersion: documentVersions.restoredFromVersion,
+                createdAt: documentVersions.createdAt
+            })
+            .from(documentVersions)
+            .leftJoin(users, eq(documentVersions.editedBy, users.id))
+            .where(
+                and(
+                    eq(documentVersions.documentId, docId),
+                    eq(documentVersions.workspaceId, workspaceId)
+                )
+            )
+            .orderBy(desc(documentVersions.versionNumber))
+            .limit(100);
+
+    let rows = await fetchVersions();
+
+    // 마이그레이션 이전 기존 문서에 버전 기록이 없으면 현재 상태를 초기 v1으로 보충
+    if (rows.length === 0 && doc.parentId !== null) {
+        await db.transaction(async (tx) => {
+            const [existing] = await tx
+                .select({ id: documentVersions.id })
+                .from(documentVersions)
+                .where(eq(documentVersions.documentId, docId))
+                .limit(1);
+            if (!existing) {
+                await recordDocumentVersion(tx, {
+                    workspaceId,
+                    documentId: doc.id,
+                    title: doc.title,
+                    contentJson: doc.contentJson,
+                    editedBy: doc.updatedBy ?? doc.createdBy
+                });
+            }
+        });
+        rows = await fetchVersions();
+    }
+
+    return c.json({
+        data: rows.map((row) => ({
+            ...row,
+            createdAt: row.createdAt.toISOString()
+        }))
+    });
+});
+
+documentRoutes.get('/:id/versions/:versionId', async (c) => {
+    const workspaceId = c.req.param('ws')!;
+    const docId = c.req.param('id');
+    const versionId = c.req.param('versionId');
+
+    const [row] = await db
+        .select({
+            id: documentVersions.id,
+            documentId: documentVersions.documentId,
+            versionNumber: documentVersions.versionNumber,
+            title: documentVersions.title,
+            contentJson: documentVersions.contentJson,
+            editedBy: documentVersions.editedBy,
+            editorName: users.name,
+            restoredFromVersion: documentVersions.restoredFromVersion,
+            createdAt: documentVersions.createdAt
+        })
+        .from(documentVersions)
+        .leftJoin(users, eq(documentVersions.editedBy, users.id))
+        .where(
+            and(
+                eq(documentVersions.id, versionId),
+                eq(documentVersions.documentId, docId),
+                eq(documentVersions.workspaceId, workspaceId)
+            )
+        )
+        .limit(1);
+
+    if (!row) {
+        throw new AppError(404, ERROR_CODES.NOT_FOUND);
+    }
+
+    return c.json({
+        data: {
+            ...row,
+            createdAt: row.createdAt.toISOString()
+        }
+    });
+});
+
+documentRoutes.post('/:id/versions/:versionId/restore', async (c) => {
+    const workspaceId = c.req.param('ws')!;
+    const docId = c.req.param('id');
+    const versionId = c.req.param('versionId');
+    const user = c.get('user');
+    const body = restoreDocumentVersionSchema.parse(await c.req.json());
+
+    const { restored, latestVersionNumber } = await db.transaction(async (tx) => {
+        const [targetVersion] = await tx
+            .select()
+            .from(documentVersions)
+            .where(
+                and(
+                    eq(documentVersions.id, versionId),
+                    eq(documentVersions.documentId, docId),
+                    eq(documentVersions.workspaceId, workspaceId)
+                )
+            )
+            .limit(1);
+
+        if (!targetVersion) {
+            throw new AppError(404, ERROR_CODES.NOT_FOUND);
+        }
+
+        // 낙관적 잠금 검증 후 과거 스냅샷 내용을 현재 문서에 적용 (과거 버전은 불변 유지)
+        const updatedRows = await tx
+            .update(documents)
+            .set({
+                title: targetVersion.title,
+                contentJson: targetVersion.contentJson,
+                searchText: extractPlainText(targetVersion.contentJson),
+                version: body.expectedRevision + 1,
+                updatedBy: user.id,
+                updatedAt: new Date()
+            })
+            .where(
+                and(
+                    eq(documents.id, docId),
+                    eq(documents.workspaceId, workspaceId),
+                    isNull(documents.deletedAt),
+                    eq(documents.version, body.expectedRevision)
+                )
+            )
+            .returning();
+
+        const updatedDoc = updatedRows[0];
+        if (!updatedDoc) {
+            const [current] = await tx
+                .select({ id: documents.id, version: documents.version, deletedAt: documents.deletedAt })
+                .from(documents)
+                .where(and(eq(documents.id, docId), eq(documents.workspaceId, workspaceId)))
+                .limit(1);
+
+            if (!current || current.deletedAt) {
+                throw new AppError(404, ERROR_CODES.NOT_FOUND);
+            }
+            throw new AppError(409, ERROR_CODES.DOC_VERSION_CONFLICT, {
+                serverVersion: current.version
+            });
+        }
+
+        await syncEntityLinks(tx, workspaceId, 'doc', updatedDoc.id, targetVersion.contentJson);
+
+        // 복원 작업 자체도 새로운 버전으로 append-only 기록
+        const createdVersion = await recordDocumentVersion(tx, {
+            workspaceId,
+            documentId: updatedDoc.id,
+            title: targetVersion.title,
+            contentJson: targetVersion.contentJson,
+            editedBy: user.id,
+            restoredFromVersion: targetVersion.versionNumber
+        });
+
+        return {
+            restored: updatedDoc,
+            latestVersionNumber: createdVersion.versionNumber
+        };
+    });
+
+    const clientId = c.req.header('x-client-id');
+    realtimeHub.broadcast(
+        workspaceId,
+        {
+            type: 'doc.saved',
+            docId: restored.id,
+            userId: user.id,
+            title: restored.title,
+            contentJson: restored.contentJson as ProseMirrorDoc,
+            version: restored.version,
+            updatedAt: restored.updatedAt.toISOString()
+        },
+        clientId ? { excludeClientId: clientId } : { excludeUserId: user.id }
+    );
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'docs', entityId: restored.id },
+        clientId ? { excludeClientId: clientId } : undefined
+    );
+
+    return c.json({
+        data: {
+            ...serializeDocument(restored),
+            versionSnapshotCreated: true,
+            latestVersionNumber
+        }
+    });
+});
+
 documentRoutes.patch('/:id', async (c) => {
     const workspaceId = c.req.param('ws')!;
     const docId = c.req.param('id');
     const user = c.get('user');
     const body = updateDocumentSchema.parse(await c.req.json());
 
-    const updated = await db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
+        const [current] = await tx
+            .select()
+            .from(documents)
+            .where(and(eq(documents.id, docId), eq(documents.workspaceId, workspaceId)))
+            .limit(1);
+
+        if (!current || current.deletedAt) {
+            throw new AppError(404, ERROR_CODES.NOT_FOUND);
+        }
+        if (current.version !== body.version) {
+            throw new AppError(409, ERROR_CODES.DOC_VERSION_CONFLICT, {
+                serverVersion: current.version
+            });
+        }
+
+        const nextTitle = body.title ?? current.title;
+        const nextIcon = body.icon !== undefined ? body.icon : current.icon;
+        const nextContentJson = body.contentJson ?? current.contentJson;
+        const prevHash = computeDocumentContentHash(current.title, current.contentJson);
+        const nextHash = computeDocumentContentHash(nextTitle, nextContentJson);
+
+        // 동일 콘텐츠 중복 저장 방지 (단, 명시적 스냅샷 요청 시 미기록 변경분만 버전에 반영)
+        if (prevHash === nextHash && nextIcon === current.icon) {
+            if (current.parentId !== null && body.createVersionSnapshot) {
+                const snap = await maybeRecordVersionOnSave(tx, {
+                    workspaceId,
+                    documentId: current.id,
+                    previousTitle: current.title,
+                    previousContentJson: current.contentJson,
+                    previousEditedBy: current.updatedBy,
+                    nextTitle: current.title,
+                    nextContentJson: current.contentJson,
+                    actorId: user.id,
+                    forceSnapshot: true,
+                    windowSec: body.versionWindowSec
+                });
+                return {
+                    saved: current,
+                    changed: false,
+                    versionSnapshotCreated: snap.created,
+                    latestVersionNumber: snap.versionNumber
+                };
+            }
+            return {
+                saved: current,
+                changed: false,
+                versionSnapshotCreated: false,
+                latestVersionNumber: undefined
+            };
+        }
+
         const nextValues: Record<string, unknown> = {
             version: body.version + 1,
             updatedBy: user.id,
@@ -388,17 +679,17 @@ documentRoutes.patch('/:id', async (c) => {
 
         const saved = rows[0];
         if (!saved) {
-            const [current] = await tx
+            const [latest] = await tx
                 .select({ id: documents.id, version: documents.version, deletedAt: documents.deletedAt })
                 .from(documents)
                 .where(and(eq(documents.id, docId), eq(documents.workspaceId, workspaceId)))
                 .limit(1);
 
-            if (!current || current.deletedAt) {
+            if (!latest || latest.deletedAt) {
                 throw new AppError(404, ERROR_CODES.NOT_FOUND);
             }
             throw new AppError(409, ERROR_CODES.DOC_VERSION_CONFLICT, {
-                serverVersion: current.version
+                serverVersion: latest.version
             });
         }
 
@@ -406,25 +697,52 @@ documentRoutes.patch('/:id', async (c) => {
             await syncEntityLinks(tx, workspaceId, 'doc', saved.id, body.contentJson);
         }
 
-        return saved;
+        let versionSnapshotCreated = false;
+        let latestVersionNumber: number | undefined;
+        if (saved.parentId !== null) {
+            const snap = await maybeRecordVersionOnSave(tx, {
+                workspaceId,
+                documentId: saved.id,
+                previousTitle: current.title,
+                previousContentJson: current.contentJson,
+                previousEditedBy: current.updatedBy,
+                nextTitle: saved.title,
+                nextContentJson: saved.contentJson,
+                actorId: user.id,
+                forceSnapshot: body.createVersionSnapshot,
+                windowSec: body.versionWindowSec
+            });
+            versionSnapshotCreated = snap.created;
+            latestVersionNumber = snap.versionNumber;
+        }
+
+        return { saved, changed: true, versionSnapshotCreated, latestVersionNumber };
     });
 
-    const clientId = c.req.header('x-client-id');
-    realtimeHub.broadcast(
-        workspaceId,
-        {
-            type: 'doc.saved',
-            docId: updated.id,
-            userId: user.id,
-            title: updated.title,
-            contentJson: updated.contentJson as ProseMirrorDoc,
-            version: updated.version,
-            updatedAt: updated.updatedAt.toISOString()
-        },
-        clientId ? { excludeClientId: clientId } : { excludeUserId: user.id }
-    );
+    if (result.changed) {
+        const clientId = c.req.header('x-client-id');
+        realtimeHub.broadcast(
+            workspaceId,
+            {
+                type: 'doc.saved',
+                docId: result.saved.id,
+                userId: user.id,
+                title: result.saved.title,
+                contentJson: result.saved.contentJson as ProseMirrorDoc,
+                version: result.saved.version,
+                updatedAt: result.saved.updatedAt.toISOString()
+            },
+            clientId ? { excludeClientId: clientId } : { excludeUserId: user.id }
+        );
+    }
 
-    return c.json({ data: serializeDocument(updated) });
+    return c.json({
+        data: {
+            ...serializeDocument(result.saved),
+            versionSnapshotCreated: result.versionSnapshotCreated,
+            latestVersionNumber: result.latestVersionNumber
+        }
+    });
 });
 
 // 문서 본문에서 @멤버 선택 시 저장을 기다리지 않고 즉시 Inbox 알림 발행
@@ -695,6 +1013,15 @@ documentRoutes.post('/:id/duplicate', async (c) => {
             .returning();
 
         await syncEntityLinks(tx, workspaceId, 'doc', inserted!.id, contentJson);
+        if (inserted!.parentId !== null) {
+            await recordDocumentVersion(tx, {
+                workspaceId,
+                documentId: inserted!.id,
+                title: inserted!.title,
+                contentJson,
+                editedBy: user.id
+            });
+        }
         return inserted!;
     });
 

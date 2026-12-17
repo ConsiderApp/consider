@@ -20,7 +20,13 @@ export const updateDocumentSchema = z.object({
     version: z.number().int().min(1),
     title: z.string().max(200).optional(),
     icon: z.string().max(40).nullable().optional(),
-    contentJson: proseMirrorDocSchema.optional()
+    contentJson: proseMirrorDocSchema.optional(),
+    createVersionSnapshot: z.boolean().optional(),
+    versionWindowSec: z.number().int().min(10).max(3600).optional()
+});
+
+export const restoreDocumentVersionSchema = z.object({
+    expectedRevision: z.number().int().min(1)
 });
 
 export const moveDocumentSchema = z.object({
@@ -51,6 +57,23 @@ export interface DocumentDetailDto extends DocumentTreeItemDto {
     createdBy: string | null;
     updatedBy: string | null;
     createdAt: string;
+    versionSnapshotCreated?: boolean;
+    latestVersionNumber?: number;
+}
+
+export interface DocumentVersionSummaryDto {
+    id: string;
+    documentId: string;
+    versionNumber: number;
+    title: string;
+    editedBy: string | null;
+    editorName: string | null;
+    restoredFromVersion: number | null;
+    createdAt: string;
+}
+
+export interface DocumentVersionDetailDto extends DocumentVersionSummaryDto {
+    contentJson: ProseMirrorDoc;
 }
 
 export interface TrashDocumentDto {

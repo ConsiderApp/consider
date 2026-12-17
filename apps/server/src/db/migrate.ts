@@ -218,6 +218,28 @@ export const MIGRATIONS: readonly SqlMigration[] = [
             CREATE INDEX IF NOT EXISTS idx_messages_workspace_created
                 ON messages(workspace_id, created_at DESC);
         `
+    },
+    {
+        version: '0003',
+        name: 'document_versions',
+        sql: `
+            CREATE TABLE IF NOT EXISTS document_versions (
+                id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+                document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+                version_number INTEGER NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
+                content_json JSONB NOT NULL,
+                content_hash TEXT NOT NULL,
+                edited_by UUID REFERENCES users(id) ON DELETE SET NULL,
+                restored_from_version INTEGER,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_document_versions_doc_num
+                ON document_versions(document_id, version_number);
+            CREATE INDEX IF NOT EXISTS idx_document_versions_doc_created
+                ON document_versions(document_id, created_at DESC);
+        `
     }
 ];
 
