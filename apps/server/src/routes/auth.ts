@@ -22,6 +22,7 @@ import {
 } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
 import { createRateLimitMiddleware } from '../middleware/rate-limit.js';
+import { getAvailableUpdate } from '../services/update-check.js';
 
 export const authRoutes = new Hono<{ Variables: AuthContextVariables }>();
 
@@ -109,10 +110,14 @@ authRoutes.post('/logout', requireAuth, async (c) => {
 authRoutes.get('/me', requireAuth, async (c) => {
     const user = c.get('user');
     const userWorkspaces = await getUserWorkspaces(user.id);
+    const isWorkspaceAdmin = userWorkspaces.some(
+        (ws) => ws.role === 'owner' || ws.role === 'admin'
+    );
     return c.json({
         data: {
             user,
-            workspaces: userWorkspaces
+            workspaces: userWorkspaces,
+            updateInfo: isWorkspaceAdmin ? getAvailableUpdate() : null
         }
     });
 });

@@ -2,19 +2,35 @@ import {
     createMemberUserSchema,
     createWorkspaceSchema,
     ERROR_CODES,
+    resetWorkspaceSchema,
     updateWorkspaceSchema
 } from '@consider/shared';
 import { and, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { db } from '../db/client.js';
-import { users, workspaceMembers, workspaces } from '../db/schema.js';
-import { hashPassword, slugifyWorkspace } from '../lib/crypto.js';
+import {
+    attachments,
+    cycles,
+    documents,
+    entityLinks,
+    issues,
+    labels,
+    messages,
+    notifications,
+    sessions,
+    users,
+    workspaceMembers,
+    workspaces
+} from '../db/schema.js';
+import { hashPassword, slugifyWorkspace, verifyPassword } from '../lib/crypto.js';
 import {
     requireAuth,
     requireWorkspaceRole,
     type AuthContextVariables
 } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
+import { realtimeHub } from '../services/realtime.js';
+import { deleteUploadedFile } from '../services/storage.js';
 
 export const workspaceRoutes = new Hono<{ Variables: AuthContextVariables }>();
 
@@ -171,6 +187,12 @@ workspaceRoutes.post(
             };
         });
 
+        realtimeHub.broadcast(
+            workspaceId,
+            { type: 'workspace.invalidate', scope: 'members' },
+            { excludeClientId: c.req.header('x-client-id') }
+        );
+
         return c.json({ data: created }, 201);
     }
 );
@@ -200,15 +222,97 @@ workspaceRoutes.delete(
             throw new AppError(403, ERROR_CODES.FORBIDDEN);
         }
 
-        await db
-            .delete(workspaceMembers)
-            .where(
-                and(
-                    eq(workspaceMembers.workspaceId, workspaceId),
-                    eq(workspaceMembers.userId, targetUserId)
-                )
-            );
+        await db.transaction(async (tx) => {
+            await tx
+                .delete(workspaceMembers)
+                .where(
+                    and(
+                        eq(workspaceMembers.workspaceId, workspaceId),
+                        eq(workspaceMembers.userId, targetUserId)
+                    )
+                );
+
+            // 남은 소속 워크스페이스가 없으면 모든 세션을 즉시 폐기해 즉시 로그아웃 처리
+            const remaining = await tx
+                .select({ workspaceId: workspaceMembers.workspaceId })
+                .from(workspaceMembers)
+                .where(eq(workspaceMembers.userId, targetUserId))
+                .limit(1);
+
+            if (remaining.length === 0) {
+                await tx.delete(sessions).where(eq(sessions.userId, targetUserId));
+            }
+        });
+
+        realtimeHub.notifyMemberRemoved(workspaceId, targetUserId);
+        realtimeHub.broadcast(
+            workspaceId,
+            { type: 'workspace.invalidate', scope: 'members' },
+            { excludeClientId: c.req.header('x-client-id') }
+        );
 
         return c.json({ data: { ok: true } });
     }
 );
+
+// 워크스페이스 데이터 초기화 (관리자 전용: 워크스페이스와 멤버는 유지하고 문서·이슈·메시지·첨부파일 등만 초기화)
+workspaceRoutes.post('/:id/reset', requireWorkspaceRole(['owner', 'admin']), async (c) => {
+    const workspaceId = c.req.param('id');
+    const user = c.get('user');
+    const body = resetWorkspaceSchema.parse(await c.req.json());
+
+    const [[ws], [account]] = await Promise.all([
+        db
+            .select({ id: workspaces.id, name: workspaces.name })
+            .from(workspaces)
+            .where(eq(workspaces.id, workspaceId))
+            .limit(1),
+        db
+            .select({ passwordHash: users.passwordHash })
+            .from(users)
+            .where(eq(users.id, user.id))
+            .limit(1)
+    ]);
+
+    if (!ws || !account) {
+        throw new AppError(404, ERROR_CODES.NOT_FOUND);
+    }
+    if (body.confirmName !== ws.name.trim()) {
+        throw new AppError(400, ERROR_CODES.VALIDATION);
+    }
+    const validPassword = await verifyPassword(body.password, account.passwordHash);
+    if (!validPassword) {
+        throw new AppError(401, ERROR_CODES.INVALID_CREDENTIALS);
+    }
+
+    const storageKeys = await db.transaction(async (tx) => {
+        const attachmentRows = await tx
+            .select({ storageKey: attachments.storageKey })
+            .from(attachments)
+            .where(eq(attachments.workspaceId, workspaceId));
+
+        await tx.delete(documents).where(eq(documents.workspaceId, workspaceId));
+        await tx.delete(issues).where(eq(issues.workspaceId, workspaceId));
+        await tx.delete(cycles).where(eq(cycles.workspaceId, workspaceId));
+        await tx.delete(labels).where(eq(labels.workspaceId, workspaceId));
+        await tx.delete(notifications).where(eq(notifications.workspaceId, workspaceId));
+        await tx.delete(entityLinks).where(eq(entityLinks.workspaceId, workspaceId));
+        await tx.delete(messages).where(eq(messages.workspaceId, workspaceId));
+        await tx.delete(attachments).where(eq(attachments.workspaceId, workspaceId));
+
+        await tx
+            .update(workspaces)
+            .set({ nextIssueNumber: 0 })
+            .where(eq(workspaces.id, workspaceId));
+
+        return attachmentRows.map((row) => row.storageKey);
+    });
+
+    await Promise.allSettled(storageKeys.map((key) => deleteUploadedFile(key)));
+
+    realtimeHub.clearWorkspacePresence(workspaceId);
+    realtimeHub.broadcast(workspaceId, { type: 'workspace.invalidate', scope: 'docs' });
+    realtimeHub.broadcast(workspaceId, { type: 'workspace.invalidate', scope: 'issues' });
+
+    return c.json({ data: { ok: true } });
+});

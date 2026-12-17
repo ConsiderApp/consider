@@ -89,7 +89,13 @@ const DocumentOutline = ({
                     <nav className="mt-2.5 flex flex-col gap-0.5" aria-label={t('docs.outline')}>
                         {headings.map((h) => {
                             const padClass =
-                                h.level === 1 ? 'pl-0' : h.level === 2 ? 'pl-3' : 'pl-6';
+                                h.level === 1
+                                    ? 'pl-0'
+                                    : h.level === 2
+                                      ? 'pl-3'
+                                      : h.level === 3
+                                        ? 'pl-6'
+                                        : 'pl-8';
                             return (
                                 <button
                                     key={`${h.index}-${h.text}`}

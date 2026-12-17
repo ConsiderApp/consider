@@ -1,18 +1,26 @@
-import type { NotificationDto, SessionUserDto, WorkspaceSummaryDto } from '@consider/shared';
+import type {
+    NotificationDto,
+    SessionUserDto,
+    UpdateInfoDto,
+    WorkspaceSummaryDto
+} from '@consider/shared';
 import { useQuery } from '@tanstack/react-query';
 import {
+    ArrowUpRight,
     CheckSquare,
     FileText,
     Globe,
     Inbox,
     LogOut,
+    MessageSquare,
     Moon,
     PanelLeft,
     Search,
     Settings,
-    Sun
+    Sun,
+    X
 } from 'lucide-react';
-import { type ReactNode, useCallback } from 'react';
+import { type ReactNode, useCallback, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useI18n } from '../../i18n/index.js';
 import { apiRequest } from '../../lib/apiClient.js';
@@ -26,6 +34,7 @@ interface AppShellProps {
     user: SessionUserDto;
     workspaces: WorkspaceSummaryDto[];
     activeWorkspace: WorkspaceSummaryDto | null;
+    updateInfo: UpdateInfoDto | null;
     onSignOut: () => void;
     children: ReactNode;
 }
@@ -34,10 +43,12 @@ const AppShell = ({
     user,
     workspaces,
     activeWorkspace,
+    updateInfo,
     onSignOut,
     children
 }: AppShellProps) => {
     const { t, locale, setLocale } = useI18n();
+    const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
     const {
         theme,
         toggleTheme,
@@ -47,7 +58,8 @@ const AppShell = ({
         toggleSidebar,
         paletteOpen,
         setPaletteOpen,
-        setActiveWorkspaceId
+        setActiveWorkspaceId,
+        unreadByThread
     } = useUIStore();
     const navigate = useNavigate();
     const location = useLocation();
@@ -74,16 +86,19 @@ const AppShell = ({
     });
 
     const unreadCount = inboxQuery.data?.unreadCount ?? 0;
+    const totalUnreadMessages = Object.values(unreadByThread).reduce((sum, n) => sum + n, 0);
 
-    // 와이어프레임 순서: 문서 -> 이슈 -> 수신함 (설정은 하단 고정)
+    // 와이어프레임 순서: 문서 -> 이슈 -> 수신함 -> 메시지 (설정은 하단 고정)
     const primaryNav = [
         { to: '/documents', label: t('nav.documents'), icon: FileText, badge: 0 },
         { to: '/issues', label: t('nav.issues'), icon: CheckSquare, badge: 0 },
-        { to: '/inbox', label: t('nav.inbox'), icon: Inbox, badge: unreadCount }
+        { to: '/inbox', label: t('nav.inbox'), icon: Inbox, badge: unreadCount },
+        { to: '/messages', label: t('nav.messages'), icon: MessageSquare, badge: totalUnreadMessages }
     ];
 
-    // 문서 페이지는 자체 2-패널(카테고리 패널 + 에디터 패널)을 렌더링하므로 셸 래퍼 생략
-    const isDocumentsRoute = location.pathname.startsWith('/documents');
+    // 문서·메시지 페이지는 자체 2-패널을 렌더링하므로 셸 래퍼 생략
+    const isSplitPanelRoute =
+        location.pathname.startsWith('/documents') || location.pathname.startsWith('/messages');
 
     return (
         <div className="flex h-full w-full overflow-hidden bg-[var(--bg-shell)] p-2 text-[var(--text-primary)]">
@@ -259,6 +274,36 @@ const AppShell = ({
             )}
 
             <div className="flex min-w-0 flex-1 flex-col gap-2">
+                {updateInfo && dismissedVersion !== updateInfo.latestVersion ? (
+                    <div className="flex items-center justify-between gap-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2 text-[12px] text-[var(--text-secondary)]">
+                        <span className="truncate">
+                            {t('common.updateAvailable')}{' '}
+                            <span className="font-mono-tabular font-medium text-[var(--text-primary)]">
+                                v{updateInfo.currentVersion} → v{updateInfo.latestVersion}
+                            </span>
+                        </span>
+                        <div className="flex shrink-0 items-center gap-2">
+                            <a
+                                href={updateInfo.releaseUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline"
+                            >
+                                {t('common.viewRelease')}
+                                <ArrowUpRight size={13} strokeWidth={1.5} />
+                            </a>
+                            <button
+                                type="button"
+                                onClick={() => setDismissedVersion(updateInfo.latestVersion)}
+                                aria-label={t('common.dismiss')}
+                                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                            >
+                                <X size={13} strokeWidth={1.5} />
+                            </button>
+                        </div>
+                    </div>
+                ) : null}
+
                 {user.mustChangePassword ? (
                     <div className="flex items-center justify-between rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2 text-[13px] text-[var(--text-secondary)]">
                         <span>{t('auth.mustChangeBanner')}</span>
@@ -271,7 +316,7 @@ const AppShell = ({
                     </div>
                 ) : null}
 
-                {isDocumentsRoute ? (
+                {isSplitPanelRoute ? (
                     <main className="flex min-h-0 flex-1 overflow-hidden">{children}</main>
                 ) : (
                     <main className="min-h-0 flex-1 overflow-y-auto rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">

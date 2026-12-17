@@ -1,18 +1,23 @@
 import {
     createDocumentSchema,
+    docLiveUpdateSchema,
+    docMentionSchema,
+    docPresenceSchema,
     ERROR_CODES,
+    extractMentionedUserIds,
     extractPlainText,
     importMarkdownSchema,
     markdownToProsemirror,
     moveDocumentSchema,
     prosemirrorToMarkdown,
+    restoreDocumentVersionSchema,
     updateDocumentSchema,
     type ProseMirrorDoc
 } from '@consider/shared';
 import { and, asc, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { db } from '../db/client.js';
-import { documents } from '../db/schema.js';
+import { documentVersions, documents, notifications, users, workspaceMembers } from '../db/schema.js';
 import {
     requireAuth,
     requireWorkspaceRole,
@@ -20,7 +25,13 @@ import {
 } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
 import { syncEntityLinks } from '../services/doc-links.js';
-import { sanitizeFilename } from '../services/upload-security.js';
+import {
+    computeDocumentContentHash,
+    maybeRecordVersionOnSave,
+    recordDocumentVersion
+} from '../services/document-versions.js';
+import { getCollaboratorColor, realtimeHub } from '../services/realtime.js';
+import { buildContentDisposition, sanitizeFilename } from '../services/upload-security.js';
 
 export const documentRoutes = new Hono<{ Variables: AuthContextVariables }>();
 
@@ -32,6 +43,47 @@ const EMPTY_DOC: ProseMirrorDoc = {
 };
 
 type DocumentRow = typeof documents.$inferSelect;
+type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+// 문서 본문에 새로 추가된 @멤버 멘션만 추려 Inbox 알림 생성
+async function insertNewMentionNotifications(
+    tx: DbTx,
+    workspaceId: string,
+    docId: string,
+    actorId: string,
+    prevContent: unknown,
+    nextContent: unknown
+): Promise<string[]> {
+    const prevSet = new Set(extractMentionedUserIds(prevContent));
+    const candidates = extractMentionedUserIds(nextContent).filter(
+        (uid) => uid !== actorId && !prevSet.has(uid)
+    );
+    if (candidates.length === 0) return [];
+
+    const validMembers = await tx
+        .select({ userId: workspaceMembers.userId })
+        .from(workspaceMembers)
+        .where(
+            and(
+                eq(workspaceMembers.workspaceId, workspaceId),
+                inArray(workspaceMembers.userId, candidates)
+            )
+        );
+    if (validMembers.length === 0) return [];
+
+    const recipientIds = validMembers.map((m) => m.userId);
+    await tx.insert(notifications).values(
+        recipientIds.map((uid) => ({
+            workspaceId,
+            userId: uid,
+            actorId,
+            kind: 'mentioned',
+            entityType: 'doc',
+            entityId: docId
+        }))
+    );
+    return recipientIds;
+}
 
 function serializeDocument(doc: DocumentRow) {
     return {
@@ -171,7 +223,7 @@ documentRoutes.post('/', async (c) => {
     const contentJson = body.contentJson ?? EMPTY_DOC;
     const searchText = extractPlainText(contentJson);
 
-    const created = await db.transaction(async (tx) => {
+    const { created, notifiedUserIds } = await db.transaction(async (tx) => {
         const [doc] = await tx
             .insert(documents)
             .values({
@@ -189,8 +241,39 @@ documentRoutes.post('/', async (c) => {
             .returning();
 
         await syncEntityLinks(tx, workspaceId, 'doc', doc!.id, contentJson);
-        return doc!;
+        if (doc!.parentId !== null) {
+            await recordDocumentVersion(tx, {
+                workspaceId,
+                documentId: doc!.id,
+                title: doc!.title,
+                contentJson,
+                editedBy: user.id
+            });
+        }
+        const notified = await insertNewMentionNotifications(
+            tx,
+            workspaceId,
+            doc!.id,
+            user.id,
+            null,
+            contentJson
+        );
+        return { created: doc!, notifiedUserIds: notified };
     });
+
+    for (const uid of notifiedUserIds) {
+        realtimeHub.broadcast(
+            workspaceId,
+            { type: 'notification.created', userId: uid },
+            { onlyUserIds: new Set([uid]) }
+        );
+    }
+
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'docs', entityId: created.id },
+        { excludeClientId: c.req.header('x-client-id') }
+    );
 
     return c.json({ data: serializeDocument(created) }, 201);
 });
@@ -225,8 +308,23 @@ documentRoutes.post('/import-markdown', async (c) => {
             .returning();
 
         await syncEntityLinks(tx, workspaceId, 'doc', inserted!.id, doc);
+        if (inserted!.parentId !== null) {
+            await recordDocumentVersion(tx, {
+                workspaceId,
+                documentId: inserted!.id,
+                title: inserted!.title,
+                contentJson: doc,
+                editedBy: user.id
+            });
+        }
         return inserted!;
     });
+
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'docs', entityId: created.id },
+        { excludeClientId: c.req.header('x-client-id') }
+    );
 
     return c.json({ data: serializeDocument(created) }, 201);
 });
@@ -252,7 +350,7 @@ documentRoutes.get('/:id/export.md', async (c) => {
         status: 200,
         headers: {
             'Content-Type': 'text/markdown; charset=utf-8',
-            'Content-Disposition': `attachment; filename="${filename}"`,
+            'Content-Disposition': buildContentDisposition('attachment', filename),
             'X-Content-Type-Options': 'nosniff'
         }
     });
@@ -275,13 +373,280 @@ documentRoutes.get('/:id', async (c) => {
     return c.json({ data: serializeDocument(doc) });
 });
 
+documentRoutes.get('/:id/versions', async (c) => {
+    const workspaceId = c.req.param('ws')!;
+    const docId = c.req.param('id');
+
+    const [doc] = await db
+        .select()
+        .from(documents)
+        .where(and(eq(documents.id, docId), eq(documents.workspaceId, workspaceId)))
+        .limit(1);
+
+    if (!doc) {
+        throw new AppError(404, ERROR_CODES.NOT_FOUND);
+    }
+
+    const fetchVersions = () =>
+        db
+            .select({
+                id: documentVersions.id,
+                documentId: documentVersions.documentId,
+                versionNumber: documentVersions.versionNumber,
+                title: documentVersions.title,
+                editedBy: documentVersions.editedBy,
+                editorName: users.name,
+                restoredFromVersion: documentVersions.restoredFromVersion,
+                createdAt: documentVersions.createdAt
+            })
+            .from(documentVersions)
+            .leftJoin(users, eq(documentVersions.editedBy, users.id))
+            .where(
+                and(
+                    eq(documentVersions.documentId, docId),
+                    eq(documentVersions.workspaceId, workspaceId)
+                )
+            )
+            .orderBy(desc(documentVersions.versionNumber))
+            .limit(100);
+
+    let rows = await fetchVersions();
+
+    // 마이그레이션 이전 기존 문서에 버전 기록이 없으면 현재 상태를 초기 v1으로 보충
+    if (rows.length === 0 && doc.parentId !== null) {
+        await db.transaction(async (tx) => {
+            const [existing] = await tx
+                .select({ id: documentVersions.id })
+                .from(documentVersions)
+                .where(eq(documentVersions.documentId, docId))
+                .limit(1);
+            if (!existing) {
+                await recordDocumentVersion(tx, {
+                    workspaceId,
+                    documentId: doc.id,
+                    title: doc.title,
+                    contentJson: doc.contentJson,
+                    editedBy: doc.updatedBy ?? doc.createdBy
+                });
+            }
+        });
+        rows = await fetchVersions();
+    }
+
+    return c.json({
+        data: rows.map((row) => ({
+            ...row,
+            createdAt: row.createdAt.toISOString()
+        }))
+    });
+});
+
+documentRoutes.get('/:id/versions/:versionId', async (c) => {
+    const workspaceId = c.req.param('ws')!;
+    const docId = c.req.param('id');
+    const versionId = c.req.param('versionId');
+
+    const [row] = await db
+        .select({
+            id: documentVersions.id,
+            documentId: documentVersions.documentId,
+            versionNumber: documentVersions.versionNumber,
+            title: documentVersions.title,
+            contentJson: documentVersions.contentJson,
+            editedBy: documentVersions.editedBy,
+            editorName: users.name,
+            restoredFromVersion: documentVersions.restoredFromVersion,
+            createdAt: documentVersions.createdAt
+        })
+        .from(documentVersions)
+        .leftJoin(users, eq(documentVersions.editedBy, users.id))
+        .where(
+            and(
+                eq(documentVersions.id, versionId),
+                eq(documentVersions.documentId, docId),
+                eq(documentVersions.workspaceId, workspaceId)
+            )
+        )
+        .limit(1);
+
+    if (!row) {
+        throw new AppError(404, ERROR_CODES.NOT_FOUND);
+    }
+
+    return c.json({
+        data: {
+            ...row,
+            createdAt: row.createdAt.toISOString()
+        }
+    });
+});
+
+documentRoutes.post('/:id/versions/:versionId/restore', async (c) => {
+    const workspaceId = c.req.param('ws')!;
+    const docId = c.req.param('id');
+    const versionId = c.req.param('versionId');
+    const user = c.get('user');
+    const body = restoreDocumentVersionSchema.parse(await c.req.json());
+
+    const { restored, latestVersionNumber } = await db.transaction(async (tx) => {
+        const [targetVersion] = await tx
+            .select()
+            .from(documentVersions)
+            .where(
+                and(
+                    eq(documentVersions.id, versionId),
+                    eq(documentVersions.documentId, docId),
+                    eq(documentVersions.workspaceId, workspaceId)
+                )
+            )
+            .limit(1);
+
+        if (!targetVersion) {
+            throw new AppError(404, ERROR_CODES.NOT_FOUND);
+        }
+
+        // 낙관적 잠금 검증 후 과거 스냅샷 내용을 현재 문서에 적용 (과거 버전은 불변 유지)
+        const updatedRows = await tx
+            .update(documents)
+            .set({
+                title: targetVersion.title,
+                contentJson: targetVersion.contentJson,
+                searchText: extractPlainText(targetVersion.contentJson),
+                version: body.expectedRevision + 1,
+                updatedBy: user.id,
+                updatedAt: new Date()
+            })
+            .where(
+                and(
+                    eq(documents.id, docId),
+                    eq(documents.workspaceId, workspaceId),
+                    isNull(documents.deletedAt),
+                    eq(documents.version, body.expectedRevision)
+                )
+            )
+            .returning();
+
+        const updatedDoc = updatedRows[0];
+        if (!updatedDoc) {
+            const [current] = await tx
+                .select({ id: documents.id, version: documents.version, deletedAt: documents.deletedAt })
+                .from(documents)
+                .where(and(eq(documents.id, docId), eq(documents.workspaceId, workspaceId)))
+                .limit(1);
+
+            if (!current || current.deletedAt) {
+                throw new AppError(404, ERROR_CODES.NOT_FOUND);
+            }
+            throw new AppError(409, ERROR_CODES.DOC_VERSION_CONFLICT, {
+                serverVersion: current.version
+            });
+        }
+
+        await syncEntityLinks(tx, workspaceId, 'doc', updatedDoc.id, targetVersion.contentJson);
+
+        // 복원 작업 자체도 새로운 버전으로 append-only 기록
+        const createdVersion = await recordDocumentVersion(tx, {
+            workspaceId,
+            documentId: updatedDoc.id,
+            title: targetVersion.title,
+            contentJson: targetVersion.contentJson,
+            editedBy: user.id,
+            restoredFromVersion: targetVersion.versionNumber
+        });
+
+        return {
+            restored: updatedDoc,
+            latestVersionNumber: createdVersion.versionNumber
+        };
+    });
+
+    const clientId = c.req.header('x-client-id');
+    realtimeHub.broadcast(
+        workspaceId,
+        {
+            type: 'doc.saved',
+            docId: restored.id,
+            userId: user.id,
+            title: restored.title,
+            contentJson: restored.contentJson as ProseMirrorDoc,
+            version: restored.version,
+            updatedAt: restored.updatedAt.toISOString()
+        },
+        clientId ? { excludeClientId: clientId } : { excludeUserId: user.id }
+    );
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'docs', entityId: restored.id },
+        clientId ? { excludeClientId: clientId } : undefined
+    );
+
+    return c.json({
+        data: {
+            ...serializeDocument(restored),
+            versionSnapshotCreated: true,
+            latestVersionNumber
+        }
+    });
+});
+
 documentRoutes.patch('/:id', async (c) => {
     const workspaceId = c.req.param('ws')!;
     const docId = c.req.param('id');
     const user = c.get('user');
     const body = updateDocumentSchema.parse(await c.req.json());
 
-    const updated = await db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
+        const [current] = await tx
+            .select()
+            .from(documents)
+            .where(and(eq(documents.id, docId), eq(documents.workspaceId, workspaceId)))
+            .limit(1);
+
+        if (!current || current.deletedAt) {
+            throw new AppError(404, ERROR_CODES.NOT_FOUND);
+        }
+        if (current.version !== body.version) {
+            throw new AppError(409, ERROR_CODES.DOC_VERSION_CONFLICT, {
+                serverVersion: current.version
+            });
+        }
+
+        const nextTitle = body.title ?? current.title;
+        const nextIcon = body.icon !== undefined ? body.icon : current.icon;
+        const nextContentJson = body.contentJson ?? current.contentJson;
+        const prevHash = computeDocumentContentHash(current.title, current.contentJson);
+        const nextHash = computeDocumentContentHash(nextTitle, nextContentJson);
+
+        // 동일 콘텐츠 중복 저장 방지 (단, 명시적 스냅샷 요청 시 미기록 변경분만 버전에 반영)
+        if (prevHash === nextHash && nextIcon === current.icon) {
+            if (current.parentId !== null && body.createVersionSnapshot) {
+                const snap = await maybeRecordVersionOnSave(tx, {
+                    workspaceId,
+                    documentId: current.id,
+                    previousTitle: current.title,
+                    previousContentJson: current.contentJson,
+                    previousEditedBy: current.updatedBy,
+                    nextTitle: current.title,
+                    nextContentJson: current.contentJson,
+                    actorId: user.id,
+                    forceSnapshot: true,
+                    windowSec: body.versionWindowSec
+                });
+                return {
+                    saved: current,
+                    changed: false,
+                    versionSnapshotCreated: snap.created,
+                    latestVersionNumber: snap.versionNumber
+                };
+            }
+            return {
+                saved: current,
+                changed: false,
+                versionSnapshotCreated: false,
+                latestVersionNumber: undefined
+            };
+        }
+
         const nextValues: Record<string, unknown> = {
             version: body.version + 1,
             updatedBy: user.id,
@@ -314,17 +679,17 @@ documentRoutes.patch('/:id', async (c) => {
 
         const saved = rows[0];
         if (!saved) {
-            const [current] = await tx
+            const [latest] = await tx
                 .select({ id: documents.id, version: documents.version, deletedAt: documents.deletedAt })
                 .from(documents)
                 .where(and(eq(documents.id, docId), eq(documents.workspaceId, workspaceId)))
                 .limit(1);
 
-            if (!current || current.deletedAt) {
+            if (!latest || latest.deletedAt) {
                 throw new AppError(404, ERROR_CODES.NOT_FOUND);
             }
             throw new AppError(409, ERROR_CODES.DOC_VERSION_CONFLICT, {
-                serverVersion: current.version
+                serverVersion: latest.version
             });
         }
 
@@ -332,10 +697,162 @@ documentRoutes.patch('/:id', async (c) => {
             await syncEntityLinks(tx, workspaceId, 'doc', saved.id, body.contentJson);
         }
 
-        return saved;
+        let versionSnapshotCreated = false;
+        let latestVersionNumber: number | undefined;
+        if (saved.parentId !== null) {
+            const snap = await maybeRecordVersionOnSave(tx, {
+                workspaceId,
+                documentId: saved.id,
+                previousTitle: current.title,
+                previousContentJson: current.contentJson,
+                previousEditedBy: current.updatedBy,
+                nextTitle: saved.title,
+                nextContentJson: saved.contentJson,
+                actorId: user.id,
+                forceSnapshot: body.createVersionSnapshot,
+                windowSec: body.versionWindowSec
+            });
+            versionSnapshotCreated = snap.created;
+            latestVersionNumber = snap.versionNumber;
+        }
+
+        return { saved, changed: true, versionSnapshotCreated, latestVersionNumber };
     });
 
-    return c.json({ data: serializeDocument(updated) });
+    if (result.changed) {
+        const clientId = c.req.header('x-client-id');
+        realtimeHub.broadcast(
+            workspaceId,
+            {
+                type: 'doc.saved',
+                docId: result.saved.id,
+                userId: user.id,
+                title: result.saved.title,
+                contentJson: result.saved.contentJson as ProseMirrorDoc,
+                version: result.saved.version,
+                updatedAt: result.saved.updatedAt.toISOString()
+            },
+            clientId ? { excludeClientId: clientId } : { excludeUserId: user.id }
+        );
+    }
+
+    return c.json({
+        data: {
+            ...serializeDocument(result.saved),
+            versionSnapshotCreated: result.versionSnapshotCreated,
+            latestVersionNumber: result.latestVersionNumber
+        }
+    });
+});
+
+// 문서 본문에서 @멤버 선택 시 저장을 기다리지 않고 즉시 Inbox 알림 발행
+documentRoutes.post('/:id/mention', async (c) => {
+    const workspaceId = c.req.param('ws')!;
+    const docId = c.req.param('id');
+    const user = c.get('user');
+    const body = docMentionSchema.parse(await c.req.json());
+
+    if (body.userId === user.id) {
+        return c.json({ data: { notified: false } });
+    }
+
+    const [[doc], [member]] = await Promise.all([
+        db
+            .select({ id: documents.id })
+            .from(documents)
+            .where(
+                and(
+                    eq(documents.id, docId),
+                    eq(documents.workspaceId, workspaceId),
+                    isNull(documents.deletedAt)
+                )
+            )
+            .limit(1),
+        db
+            .select({ userId: workspaceMembers.userId })
+            .from(workspaceMembers)
+            .where(
+                and(
+                    eq(workspaceMembers.workspaceId, workspaceId),
+                    eq(workspaceMembers.userId, body.userId)
+                )
+            )
+            .limit(1)
+    ]);
+
+    if (!doc || !member) {
+        throw new AppError(404, ERROR_CODES.NOT_FOUND);
+    }
+
+    await db.insert(notifications).values({
+        workspaceId,
+        userId: body.userId,
+        actorId: user.id,
+        kind: 'mentioned',
+        entityType: 'doc',
+        entityId: docId
+    });
+
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'notification.created', userId: body.userId },
+        { onlyUserIds: new Set([body.userId]) }
+    );
+
+    return c.json({ data: { notified: true } }, 201);
+});
+
+// 실시간 문서 열람·마우스 포인터/커서 위치 프레즌스 갱신
+documentRoutes.post('/:id/presence', async (c) => {
+    const workspaceId = c.req.param('ws')!;
+    const docId = c.req.param('id');
+    const user = c.get('user');
+    const body = docPresenceSchema.parse(await c.req.json());
+
+    const users = realtimeHub.updateDocPresence(
+        workspaceId,
+        docId,
+        { id: user.id, name: user.name },
+        {
+            cursorX: body.cursorX,
+            cursorY: body.cursorY,
+            isTyping: body.isTyping,
+            leaving: body.leaving
+        }
+    );
+    return c.json({ data: { users } });
+});
+
+// DB 저장 없이 열람 중인 다른 탭·멤버에게 편집 내용을 즉시 라이브 중계
+documentRoutes.post('/:id/live', async (c) => {
+    const workspaceId = c.req.param('ws')!;
+    const docId = c.req.param('id');
+    const user = c.get('user');
+    const body = docLiveUpdateSchema.parse(await c.req.json());
+    const clientId = c.req.header('x-client-id');
+
+    realtimeHub.updateDocPresence(
+        workspaceId,
+        docId,
+        { id: user.id, name: user.name },
+        { cursorX: body.cursorX, cursorY: body.cursorY, isTyping: true }
+    );
+
+    realtimeHub.broadcast(
+        workspaceId,
+        {
+            type: 'doc.live',
+            docId,
+            userId: user.id,
+            userName: user.name,
+            color: getCollaboratorColor(user.id),
+            title: body.title,
+            contentJson: body.contentJson
+        },
+        clientId ? { excludeClientId: clientId } : { excludeUserId: user.id }
+    );
+
+    return c.json({ data: { ok: true } });
 });
 
 documentRoutes.patch('/:id/move', async (c) => {
@@ -378,6 +895,12 @@ documentRoutes.patch('/:id/move', async (c) => {
             updatedAt: documents.updatedAt
         });
 
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'docs', entityId: docId },
+        { excludeClientId: c.req.header('x-client-id') }
+    );
+
     return c.json({
         data: {
             ...moved!,
@@ -416,6 +939,11 @@ documentRoutes.delete('/:id', async (c) => {
         await db
             .delete(documents)
             .where(and(eq(documents.workspaceId, workspaceId), inArray(documents.id, ids)));
+        realtimeHub.broadcast(
+            workspaceId,
+            { type: 'workspace.invalidate', scope: 'docs', entityId: docId },
+            { excludeClientId: c.req.header('x-client-id') }
+        );
         return c.json({ data: { deletedIds: ids, permanent: true } });
     }
 
@@ -432,6 +960,12 @@ documentRoutes.delete('/:id', async (c) => {
         .update(documents)
         .set({ deletedAt: now, deletedBy: user.id })
         .where(and(eq(documents.workspaceId, workspaceId), inArray(documents.id, ids)));
+
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'docs', entityId: docId },
+        { excludeClientId: c.req.header('x-client-id') }
+    );
 
     return c.json({ data: { deletedIds: ids, permanent: false } });
 });
@@ -479,8 +1013,23 @@ documentRoutes.post('/:id/duplicate', async (c) => {
             .returning();
 
         await syncEntityLinks(tx, workspaceId, 'doc', inserted!.id, contentJson);
+        if (inserted!.parentId !== null) {
+            await recordDocumentVersion(tx, {
+                workspaceId,
+                documentId: inserted!.id,
+                title: inserted!.title,
+                contentJson,
+                editedBy: user.id
+            });
+        }
         return inserted!;
     });
+
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'docs', entityId: duplicated.id },
+        { excludeClientId: c.req.header('x-client-id') }
+    );
 
     return c.json({ data: serializeDocument(duplicated) }, 201);
 });
@@ -526,6 +1075,12 @@ documentRoutes.post('/:id/restore', async (c) => {
                 .where(and(eq(documents.id, docId), eq(documents.workspaceId, workspaceId)));
         }
     });
+
+    realtimeHub.broadcast(
+        workspaceId,
+        { type: 'workspace.invalidate', scope: 'docs', entityId: docId },
+        { excludeClientId: c.req.header('x-client-id') }
+    );
 
     return c.json({
         data: {

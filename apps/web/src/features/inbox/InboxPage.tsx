@@ -1,6 +1,6 @@
 import type { NotificationDto, WorkspaceSummaryDto } from '@consider/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCheck, Inbox } from 'lucide-react';
+import { CheckCheck, Inbox, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useI18n } from '../../i18n/index.js';
 import { apiRequest } from '../../lib/apiClient.js';
@@ -42,6 +42,21 @@ const InboxPage = ({ workspace }: InboxPageProps) => {
         }
     });
 
+    const deleteMutation = useMutation({
+        mutationFn: (id: string) =>
+            apiRequest(`/api/v1/w/${wsId}/notifications/${id}`, { method: 'DELETE' }),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['notifications', wsId] });
+        }
+    });
+
+    const clearAllMutation = useMutation({
+        mutationFn: () => apiRequest(`/api/v1/w/${wsId}/notifications`, { method: 'DELETE' }),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['notifications', wsId] });
+        }
+    });
+
     const items = query.data?.items ?? [];
 
     return (
@@ -50,16 +65,28 @@ const InboxPage = ({ workspace }: InboxPageProps) => {
                 <h1 className="text-[20px] font-medium text-[var(--text-primary)]">
                     {t('pages.inboxTitle')}
                 </h1>
-                {items.some((i) => !i.readAt) ? (
-                    <button
-                        type="button"
-                        onClick={() => markAllMutation.mutate()}
-                        className="flex h-8 cursor-pointer items-center gap-1.5 rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                    >
-                        <CheckCheck size={14} strokeWidth={1.5} />
-                        {t('inbox.markAllRead')}
-                    </button>
-                ) : null}
+                <div className="flex items-center gap-2">
+                    {items.some((i) => !i.readAt) ? (
+                        <button
+                            type="button"
+                            onClick={() => markAllMutation.mutate()}
+                            className="flex h-8 cursor-pointer items-center gap-1.5 rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                        >
+                            <CheckCheck size={14} strokeWidth={1.5} />
+                            {t('inbox.markAllRead')}
+                        </button>
+                    ) : null}
+                    {items.length > 0 ? (
+                        <button
+                            type="button"
+                            onClick={() => clearAllMutation.mutate()}
+                            className="flex h-8 cursor-pointer items-center gap-1.5 rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--negative)]"
+                        >
+                            <Trash2 size={14} strokeWidth={1.5} />
+                            {t('inbox.clearAll')}
+                        </button>
+                    ) : null}
+                </div>
             </div>
 
             {items.length === 0 ? (
@@ -74,22 +101,24 @@ const InboxPage = ({ workspace }: InboxPageProps) => {
             ) : (
                 <div className="mt-5 divide-y divide-[var(--border-hairline)] rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
                     {items.map((item) => (
-                        <button
+                        <div
                             key={item.id}
-                            type="button"
-                            onClick={() => {
-                                if (!item.readAt) {
-                                    markReadMutation.mutate(item.id);
-                                }
-                                navigate(
-                                    item.entityType === 'issue'
-                                        ? `/issues/${item.entityId}`
-                                        : `/documents/${item.entityId}`
-                                );
-                            }}
-                            className="flex w-full cursor-pointer items-center justify-between gap-4 px-4 py-3 text-left hover:bg-[var(--bg-raised)]"
+                            className="group flex w-full items-center justify-between gap-2 px-4 py-3 hover:bg-[var(--bg-raised)]"
                         >
-                            <div className="flex min-w-0 items-center gap-3">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (!item.readAt) {
+                                        markReadMutation.mutate(item.id);
+                                    }
+                                    navigate(
+                                        item.entityType === 'issue'
+                                            ? `/issues/${item.entityId}`
+                                            : `/documents/${item.entityId}`
+                                    );
+                                }}
+                                className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
+                            >
                                 <span
                                     className={`h-2 w-2 shrink-0 rounded-full ${
                                         item.readAt ? 'bg-transparent' : 'bg-[var(--accent)]'
@@ -111,11 +140,22 @@ const InboxPage = ({ workspace }: InboxPageProps) => {
                                         <span className="font-medium">{item.entityTitle}</span>
                                     </div>
                                 </div>
+                            </button>
+                            <div className="flex shrink-0 items-center gap-2">
+                                <span className="text-[12px] text-[var(--text-muted)]">
+                                    {formatDate(item.createdAt)}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => deleteMutation.mutate(item.id)}
+                                    title={t('inbox.delete')}
+                                    aria-label={t('inbox.delete')}
+                                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] opacity-0 hover:bg-[var(--bg-surface)] hover:text-[var(--negative)] group-focus-within:opacity-100 group-hover:opacity-100"
+                                >
+                                    <Trash2 size={14} strokeWidth={1.5} />
+                                </button>
                             </div>
-                            <span className="shrink-0 text-[12px] text-[var(--text-muted)]">
-                                {formatDate(item.createdAt)}
-                            </span>
-                        </button>
+                        </div>
                     ))}
                 </div>
             )}

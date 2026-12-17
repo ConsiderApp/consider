@@ -2,7 +2,7 @@ import { ERROR_CODES, type BacklinkItemDto, type IssueStatus } from '@consider/s
 import { and, desc, eq, ilike, inArray, isNull, or } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { db } from '../db/client.js';
-import { documents, entityLinks, issues, workspaces } from '../db/schema.js';
+import { documents, entityLinks, issues, users, workspaceMembers, workspaces } from '../db/schema.js';
 import {
     requireAuth,
     requireWorkspaceRole,
@@ -112,8 +112,12 @@ linksSearchRoutes.get('/search', async (c) => {
     const like = `%${q}%`;
     const numMatch = /(\d+)$/.exec(q);
 
-    const [docRows, issueRows] = await Promise.all([
-        typeFilter === 'issue'
+    const includeDocs = typeFilter !== 'issue' && typeFilter !== 'user';
+    const includeIssues = typeFilter !== 'doc' && typeFilter !== 'user' && typeFilter !== 'mention';
+    const includeUsers = typeFilter === 'user' || typeFilter === 'mention';
+
+    const [docRows, issueRows, memberRows] = await Promise.all([
+        !includeDocs
             ? Promise.resolve([])
             : db
                   .select({
@@ -133,7 +137,7 @@ linksSearchRoutes.get('/search', async (c) => {
                   )
                   .orderBy(desc(documents.updatedAt))
                   .limit(15),
-        typeFilter === 'doc'
+        !includeIssues
             ? Promise.resolve([])
             : db
                   .select({
@@ -159,10 +163,39 @@ linksSearchRoutes.get('/search', async (c) => {
                           : eq(issues.workspaceId, workspaceId)
                   )
                   .orderBy(desc(issues.updatedAt))
+                  .limit(15),
+        !includeUsers
+            ? Promise.resolve([])
+            : db
+                  .select({
+                      id: users.id,
+                      name: users.name,
+                      email: users.email,
+                      joinedAt: workspaceMembers.joinedAt
+                  })
+                  .from(workspaceMembers)
+                  .innerJoin(users, eq(workspaceMembers.userId, users.id))
+                  .where(
+                      q
+                          ? and(
+                                eq(workspaceMembers.workspaceId, workspaceId),
+                                or(ilike(users.name, like), ilike(users.email, like))
+                            )
+                          : eq(workspaceMembers.workspaceId, workspaceId)
+                  )
                   .limit(15)
     ]);
 
-    const hits = [
+    const userHits = memberRows.map((m) => ({
+        entityType: 'user' as const,
+        id: m.id,
+        title: m.name,
+        key: m.email,
+        status: null,
+        updatedAt: m.joinedAt.toISOString()
+    }));
+
+    const contentHits = [
         ...issueRows.map((i) => ({
             entityType: 'issue' as const,
             id: i.id,
@@ -180,6 +213,8 @@ linksSearchRoutes.get('/search', async (c) => {
             updatedAt: d.updatedAt.toISOString()
         }))
     ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+    const hits = [...userHits, ...contentHits];
 
     return c.json({ data: hits.slice(0, 25) });
 });

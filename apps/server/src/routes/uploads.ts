@@ -1,8 +1,9 @@
 import { ERROR_CODES } from '@consider/shared';
 import { and, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
+import { config } from '../config.js';
 import { db } from '../db/client.js';
-import { attachments, workspaceMembers } from '../db/schema.js';
+import { attachments, instanceSettings, workspaceMembers } from '../db/schema.js';
 import {
     requireAuth,
     requireWorkspaceRole,
@@ -10,7 +11,11 @@ import {
 } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
 import { readUploadedFile, saveUploadedFile } from '../services/storage.js';
-import { ALLOWED_IMAGE_MIMES, validateUploadedFile } from '../services/upload-security.js';
+import {
+    ALLOWED_IMAGE_MIMES,
+    buildContentDisposition,
+    validateUploadedFile
+} from '../services/upload-security.js';
 
 export const workspaceUploadRoutes = new Hono<{ Variables: AuthContextVariables }>();
 
@@ -30,8 +35,20 @@ workspaceUploadRoutes.post('/', async (c) => {
         throw new AppError(400, ERROR_CODES.VALIDATION, { field: 'file' });
     }
 
+    const [settings] = await db
+        .select({ maxUploadMb: instanceSettings.maxUploadMb })
+        .from(instanceSettings)
+        .where(eq(instanceSettings.id, 1))
+        .limit(1);
+    const maxBytes = (settings?.maxUploadMb ?? config.maxUploadMb) * 1024 * 1024;
+
     const buffer = Buffer.from(await file.arrayBuffer());
-    const { mimeType, safeOriginalName } = validateUploadedFile(buffer, file.type, file.name);
+    const { mimeType, safeOriginalName } = validateUploadedFile(
+        buffer,
+        file.type,
+        file.name,
+        maxBytes
+    );
     const storageKey = await saveUploadedFile(buffer);
 
     const [created] = await db
@@ -105,9 +122,10 @@ uploadDownloadRoutes.get('/:fileId', async (c) => {
             'Content-Length': String(bytes.length),
             'X-Content-Type-Options': 'nosniff',
             'Cache-Control': 'private, max-age=86400',
-            'Content-Disposition': isImage
-                ? `inline; filename="${record.originalName}"`
-                : `attachment; filename="${record.originalName}"`
+            'Content-Disposition': buildContentDisposition(
+                isImage ? 'inline' : 'attachment',
+                record.originalName
+            )
         }
     });
 });

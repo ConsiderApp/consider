@@ -12,6 +12,7 @@ import { documentRoutes } from './routes/documents.js';
 import { issueRoutes } from './routes/issues.js';
 import { linksSearchRoutes } from './routes/links-search.js';
 import { notificationRoutes } from './routes/notifications.js';
+import { realtimeMessageRoutes } from './routes/realtime-messages.js';
 import { setupRoutes } from './routes/setup.js';
 import { uploadDownloadRoutes, workspaceUploadRoutes } from './routes/uploads.js';
 import { workspaceRoutes } from './routes/workspaces.js';
@@ -45,6 +46,7 @@ export function createApp(): Hono {
     app.route('/api/v1/w/:ws/cycles', cycleRoutes);
     app.route('/api/v1/w/:ws/labels', labelRoutes);
     app.route('/api/v1/w/:ws/notifications', notificationRoutes);
+    app.route('/api/v1/w/:ws', realtimeMessageRoutes);
     app.route('/api/v1/w/:ws', linksSearchRoutes);
     app.route('/api/v1/w/:ws/uploads', workspaceUploadRoutes);
     app.route('/api/v1/uploads', uploadDownloadRoutes);

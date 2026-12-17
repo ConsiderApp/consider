@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config } from '../config.js';
 
@@ -17,6 +17,19 @@ export async function readUploadedFile(storageKey: string): Promise<Buffer> {
 export async function deleteUploadedFile(storageKey: string): Promise<void> {
     try {
         await unlink(join(config.uploadDir, storageKey));
+    } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+            throw err;
+        }
+    }
+}
+
+export async function clearUploadDirectory(): Promise<void> {
+    try {
+        const entries = await readdir(config.uploadDir);
+        await Promise.allSettled(
+            entries.map((entry) => unlink(join(config.uploadDir, entry)))
+        );
     } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
             throw err;

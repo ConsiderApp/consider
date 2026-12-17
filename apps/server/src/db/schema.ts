@@ -18,6 +18,7 @@ export const instanceSettings = pgTable('instance_settings', {
     instanceName: text('instance_name').notNull().default('Consider'),
     defaultLocale: text('default_locale').notNull().default('en'),
     setupCompleted: boolean('setup_completed').notNull().default(false),
+    maxUploadMb: integer('max_upload_mb').notNull().default(10),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
 });
 
@@ -109,6 +110,30 @@ export const documents = pgTable(
         updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
     },
     (t) => [index('idx_documents_workspace_parent').on(t.workspaceId, t.parentId)]
+);
+
+export const documentVersions = pgTable(
+    'document_versions',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        workspaceId: uuid('workspace_id')
+            .notNull()
+            .references(() => workspaces.id, { onDelete: 'cascade' }),
+        documentId: uuid('document_id')
+            .notNull()
+            .references(() => documents.id, { onDelete: 'cascade' }),
+        versionNumber: integer('version_number').notNull(),
+        title: text('title').notNull().default(''),
+        contentJson: jsonb('content_json').notNull(),
+        contentHash: text('content_hash').notNull(),
+        editedBy: uuid('edited_by').references(() => users.id, { onDelete: 'set null' }),
+        restoredFromVersion: integer('restored_from_version'),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+    },
+    (t) => [
+        uniqueIndex('uq_document_versions_doc_num').on(t.documentId, t.versionNumber),
+        index('idx_document_versions_doc_created').on(t.documentId, t.createdAt)
+    ]
 );
 
 export const cycles = pgTable('cycles', {
@@ -261,4 +286,21 @@ export const attachments = pgTable(
         createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
     },
     (t) => [index('idx_attachments_workspace').on(t.workspaceId)]
+);
+
+export const messages = pgTable(
+    'messages',
+    {
+        id: uuid('id').primaryKey().defaultRandom(),
+        workspaceId: uuid('workspace_id')
+            .notNull()
+            .references(() => workspaces.id, { onDelete: 'cascade' }),
+        senderId: uuid('sender_id')
+            .notNull()
+            .references(() => users.id, { onDelete: 'cascade' }),
+        recipientId: uuid('recipient_id').references(() => users.id, { onDelete: 'cascade' }),
+        body: text('body').notNull(),
+        createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+    },
+    (t) => [index('idx_messages_workspace_created').on(t.workspaceId, t.createdAt)]
 );

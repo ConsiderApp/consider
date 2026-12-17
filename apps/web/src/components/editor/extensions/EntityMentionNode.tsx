@@ -1,6 +1,6 @@
 import { Node, mergeAttributes } from '@tiptap/core';
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
-import { FileText } from 'lucide-react';
+import { FileText, User } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 export interface EntityMentionAttrs {
@@ -34,18 +34,27 @@ const EntityMentionView = ({ node }: NodeViewProps) => {
 
     return (
         <NodeViewWrapper as="span" className="inline">
-            <button
-                type="button"
-                onClick={handleClick}
-                className="mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-1.5 py-0.5 align-baseline text-[12px] text-[var(--accent)] hover:border-[var(--border-strong)]"
-            >
-                {entityType === 'doc' ? (
-                    <FileText size={12} strokeWidth={1.5} className="shrink-0" />
-                ) : (
-                    <span className="font-mono-tabular">{prefix}</span>
-                )}
-                <span className={entityType === 'issue' ? 'font-mono-tabular' : ''}>{label}</span>
-            </button>
+            {entityType === 'user' ? (
+                <span className="mx-0.5 inline-flex items-center gap-1 rounded-[5px] border border-[var(--accent)]/30 bg-[var(--accent)]/12 px-1.5 py-0.5 align-baseline text-[12px] font-medium text-[var(--accent)]">
+                    <User size={11} strokeWidth={1.75} className="shrink-0" />
+                    <span>@{label}</span>
+                </span>
+            ) : (
+                <button
+                    type="button"
+                    onClick={handleClick}
+                    className="mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-1.5 py-0.5 align-baseline text-[12px] text-[var(--accent)] hover:border-[var(--border-strong)]"
+                >
+                    {entityType === 'doc' ? (
+                        <FileText size={12} strokeWidth={1.5} className="shrink-0" />
+                    ) : (
+                        <span className="font-mono-tabular">{prefix}</span>
+                    )}
+                    <span className={entityType === 'issue' ? 'font-mono-tabular' : ''}>
+                        {label}
+                    </span>
+                </button>
+            )}
         </NodeViewWrapper>
     );
 };

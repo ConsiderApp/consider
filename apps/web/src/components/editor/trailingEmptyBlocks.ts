@@ -60,10 +60,17 @@ function isEmptyJsonParagraph(node: JsonNodeLike): boolean {
     return node.content.every((c) => c.type === 'text' && (c.text ?? '').trim().length === 0);
 }
 
-// 저장 시 JSON 말미의 불필요한 빈 단락 제거 (문서 전체가 비면 빈 단락 1개 유지)
+// 저장 시 임시 플레이스홀더(pendingBlock) 및 JSON 말미의 불필요한 빈 단락 제거 (문서 전체가 비면 빈 단락 1개 유지)
 export function trimTrailingEmptyBlocksJson(doc: ProseMirrorDoc): ProseMirrorDoc {
-    const nodes = (doc.content ?? []) as unknown as JsonNodeLike[];
-    if (nodes.length <= 1) {
+    const rawNodes = (doc.content ?? []) as unknown as JsonNodeLike[];
+    const nodes = rawNodes.filter((n) => n.type !== 'pendingBlock');
+    if (nodes.length === 0) {
+        return {
+            ...doc,
+            content: [{ type: 'paragraph' }]
+        };
+    }
+    if (nodes.length === 1 && nodes.length === rawNodes.length) {
         return doc;
     }
 
@@ -72,7 +79,7 @@ export function trimTrailingEmptyBlocksJson(doc: ProseMirrorDoc): ProseMirrorDoc
         end -= 1;
     }
 
-    if (end === nodes.length) {
+    if (end === nodes.length && nodes.length === rawNodes.length) {
         return doc;
     }
 

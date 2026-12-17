@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AUTH_TOKEN_KINDS, LOCALES, WORKSPACE_ROLES } from './constants.js';
+import { proseMirrorDocSchema, type ProseMirrorDoc } from './documents.js';
 
 const emailField = z.string().trim().toLowerCase().email().max(255);
 const passwordField = z.string().min(8).max(128);
@@ -73,6 +74,20 @@ export const updateWorkspaceSchema = z.object({
     issuePrefix: issuePrefixField.optional()
 });
 
+export const resetWorkspaceSchema = z.object({
+    password: z.string().min(1).max(128),
+    confirmName: z.string().trim().min(1).max(80)
+});
+
+export const factoryResetSchema = z.object({
+    password: z.string().min(1).max(128),
+    confirmPhrase: z.literal('RESET')
+});
+
+export const updateInstanceSettingsSchema = z.object({
+    maxUploadMb: z.number().int().min(1).max(100)
+});
+
 export interface WorkspaceMemberDto {
     userId: string;
     email: string;
@@ -99,6 +114,85 @@ export interface WorkspaceSummaryDto {
     issuePrefix: string;
     role: (typeof WORKSPACE_ROLES)[number];
 }
+
+export interface UpdateInfoDto {
+    currentVersion: string;
+    latestVersion: string;
+    releaseUrl: string;
+}
+
+export const createMessageSchema = z.object({
+    recipientId: z.string().uuid().nullable().optional(),
+    body: z.string().trim().min(1).max(4000)
+});
+
+export const docPresenceSchema = z.object({
+    cursorX: z.number().finite().nullable().optional(),
+    cursorY: z.number().finite().nullable().optional(),
+    isTyping: z.boolean().optional(),
+    leaving: z.boolean().optional()
+});
+
+export const docLiveUpdateSchema = z.object({
+    title: z.string().max(200),
+    contentJson: proseMirrorDocSchema,
+    cursorX: z.number().finite().nullable().optional(),
+    cursorY: z.number().finite().nullable().optional()
+});
+
+export const docMentionSchema = z.object({
+    userId: z.string().uuid()
+});
+
+export interface DocPresenceUserDto {
+    userId: string;
+    name: string;
+    color: string;
+    cursorX: number | null;
+    cursorY: number | null;
+    isTyping: boolean;
+    updatedAt: number;
+}
+
+export interface MessageDto {
+    id: string;
+    workspaceId: string;
+    senderId: string;
+    senderName: string;
+    recipientId: string | null;
+    body: string;
+    createdAt: string;
+}
+
+export type WorkspaceRealtimeEvent =
+    | { type: 'doc.presence'; docId: string; users: DocPresenceUserDto[] }
+    | {
+          type: 'doc.live';
+          docId: string;
+          userId: string;
+          userName: string;
+          color: string;
+          title: string;
+          contentJson: ProseMirrorDoc;
+      }
+    | {
+          type: 'doc.saved';
+          docId: string;
+          userId: string;
+          title: string;
+          contentJson: ProseMirrorDoc;
+          version: number;
+          updatedAt: string;
+      }
+    | { type: 'message.created'; message: MessageDto }
+    | { type: 'notification.created'; userId: string }
+    | {
+          type: 'workspace.invalidate';
+          scope: 'docs' | 'issues' | 'members';
+          entityId?: string;
+      }
+    | { type: 'member.removed'; userId: string; workspaceId: string }
+    | { type: 'instance.reset' };
 
 export interface ExtractedEntityLink {
     targetType: 'doc' | 'issue';
@@ -152,4 +246,28 @@ export function extractEntityLinks(doc: unknown): ExtractedEntityLink[] {
 
     visit(doc);
     return links;
+}
+
+// ProseMirror JSON에서 @멤버 멘션(entityType === 'user') 대상 userId 목록을 중복 없이 추출
+export function extractMentionedUserIds(doc: unknown): string[] {
+    const seen = new Set<string>();
+    const visit = (node: unknown) => {
+        if (!node || typeof node !== 'object') return;
+        const n = node as ProseMirrorNodeLike;
+        if (
+            n.type === 'entityMention' &&
+            n.attrs?.entityType === 'user' &&
+            typeof n.attrs?.entityId === 'string' &&
+            n.attrs.entityId.length > 0
+        ) {
+            seen.add(n.attrs.entityId);
+        }
+        if (Array.isArray(n.content)) {
+            for (const child of n.content) {
+                visit(child);
+            }
+        }
+    };
+    visit(doc);
+    return [...seen];
 }
