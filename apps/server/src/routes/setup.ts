@@ -1,13 +1,32 @@
-import { ERROR_CODES, setupInitSchema, type Locale } from '@consider/shared';
-import { and, eq } from 'drizzle-orm';
+import {
+    ERROR_CODES,
+    factoryResetSchema,
+    setupInitSchema,
+    type Locale
+} from '@consider/shared';
+import { and, eq, inArray } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { db } from '../db/client.js';
-import { instanceSettings, users, workspaceMembers, workspaces } from '../db/schema.js';
-import { hashPassword, slugifyWorkspace } from '../lib/crypto.js';
-import { createUserSession } from '../middleware/auth.js';
+import {
+    authTokens,
+    instanceSettings,
+    sessions,
+    users,
+    workspaceMembers,
+    workspaces
+} from '../db/schema.js';
+import { hashPassword, slugifyWorkspace, verifyPassword } from '../lib/crypto.js';
+import {
+    clearSessionCookie,
+    createUserSession,
+    requireAuth,
+    type AuthContextVariables
+} from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
+import { realtimeHub } from '../services/realtime.js';
+import { clearUploadDirectory } from '../services/storage.js';
 
-export const setupRoutes = new Hono();
+export const setupRoutes = new Hono<{ Variables: AuthContextVariables }>();
 
 setupRoutes.get('/status', async (c) => {
     const [settings] = await db
@@ -99,4 +118,61 @@ setupRoutes.post('/init', async (c) => {
         },
         201
     );
+});
+
+// 인스턴스 완전 초기화 (관리자 전용: 모든 워크스페이스·계정·데이터·업로드 파일을 삭제하고 초기 설치 마법사로 복귀)
+setupRoutes.post('/factory-reset', requireAuth, async (c) => {
+    const user = c.get('user');
+    const body = factoryResetSchema.parse(await c.req.json());
+
+    const [[adminMembership], [account]] = await Promise.all([
+        db
+            .select({ role: workspaceMembers.role })
+            .from(workspaceMembers)
+            .where(
+                and(
+                    eq(workspaceMembers.userId, user.id),
+                    inArray(workspaceMembers.role, ['owner', 'admin'])
+                )
+            )
+            .limit(1),
+        db
+            .select({ passwordHash: users.passwordHash })
+            .from(users)
+            .where(eq(users.id, user.id))
+            .limit(1)
+    ]);
+
+    if (!adminMembership) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
+    if (!account) {
+        throw new AppError(404, ERROR_CODES.NOT_FOUND);
+    }
+    const validPassword = await verifyPassword(body.password, account.passwordHash);
+    if (!validPassword) {
+        throw new AppError(401, ERROR_CODES.INVALID_CREDENTIALS);
+    }
+
+    await db.transaction(async (tx) => {
+        await tx.delete(workspaces);
+        await tx.delete(authTokens);
+        await tx.delete(sessions);
+        await tx.delete(users);
+        await tx
+            .update(instanceSettings)
+            .set({
+                instanceName: 'Consider',
+                defaultLocale: 'en',
+                setupCompleted: false,
+                updatedAt: new Date()
+            })
+            .where(eq(instanceSettings.id, 1));
+    });
+
+    await clearUploadDirectory();
+    realtimeHub.notifyInstanceReset();
+    clearSessionCookie(c);
+
+    return c.json({ data: { ok: true } });
 });

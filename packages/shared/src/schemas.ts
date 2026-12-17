@@ -74,6 +74,16 @@ export const updateWorkspaceSchema = z.object({
     issuePrefix: issuePrefixField.optional()
 });
 
+export const resetWorkspaceSchema = z.object({
+    password: z.string().min(1).max(128),
+    confirmName: z.string().trim().min(1).max(80)
+});
+
+export const factoryResetSchema = z.object({
+    password: z.string().min(1).max(128),
+    confirmPhrase: z.literal('RESET')
+});
+
 export interface WorkspaceMemberDto {
     userId: string;
     email: string;
@@ -177,7 +187,8 @@ export type WorkspaceRealtimeEvent =
           scope: 'docs' | 'issues' | 'members';
           entityId?: string;
       }
-    | { type: 'member.removed'; userId: string; workspaceId: string };
+    | { type: 'member.removed'; userId: string; workspaceId: string }
+    | { type: 'instance.reset' };
 
 export interface ExtractedEntityLink {
     targetType: 'doc' | 'issue';

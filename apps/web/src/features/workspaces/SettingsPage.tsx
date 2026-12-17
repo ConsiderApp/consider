@@ -5,7 +5,7 @@ import type {
     WorkspaceSummaryDto
 } from '@consider/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, KeyRound, Link2, Trash2, UserPlus } from 'lucide-react';
+import { AlertTriangle, Copy, KeyRound, Link2, RotateCcw, Trash2, UserPlus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/index.js';
 import { ApiClientError, apiRequest } from '../../lib/apiClient.js';
@@ -15,9 +15,17 @@ interface SettingsPageProps {
     user: SessionUserDto;
     workspace: WorkspaceSummaryDto | null;
     onProfileUpdated: (nextUser: SessionUserDto) => void;
+    onWorkspaceReset: () => void;
+    onFactoryReset: () => void;
 }
 
-const SettingsPage = ({ user, workspace, onProfileUpdated }: SettingsPageProps) => {
+const SettingsPage = ({
+    user,
+    workspace,
+    onProfileUpdated,
+    onWorkspaceReset,
+    onFactoryReset
+}: SettingsPageProps) => {
     const { t, setLocale, formatDate } = useI18n();
     const {
         autosaveDebounceMs,
@@ -28,7 +36,7 @@ const SettingsPage = ({ user, workspace, onProfileUpdated }: SettingsPageProps) 
     const queryClient = useQueryClient();
 
     const isAdmin = workspace?.role === 'owner' || workspace?.role === 'admin';
-    const [tab, setTab] = useState<'profile' | 'members'>('profile');
+    const [tab, setTab] = useState<'profile' | 'members' | 'reset'>('profile');
 
     // Profile form
     const [profileName, setProfileName] = useState(user.name);
@@ -54,6 +62,18 @@ const SettingsPage = ({ user, workspace, onProfileUpdated }: SettingsPageProps) 
     const [inviteUrl, setInviteUrl] = useState<string | null>(null);
     const [copiedUrl, setCopiedUrl] = useState(false);
     const [resetNotice, setResetNotice] = useState<string | null>(null);
+
+    // Admin reset forms
+    const [wsConfirmName, setWsConfirmName] = useState('');
+    const [wsResetPassword, setWsResetPassword] = useState('');
+    const [wsResetError, setWsResetError] = useState<string | null>(null);
+    const [wsResetSuccess, setWsResetSuccess] = useState<string | null>(null);
+    const [wsResetting, setWsResetting] = useState(false);
+
+    const [factoryConfirmPhrase, setFactoryConfirmPhrase] = useState('');
+    const [factoryPassword, setFactoryPassword] = useState('');
+    const [factoryError, setFactoryError] = useState<string | null>(null);
+    const [factoryResetting, setFactoryResetting] = useState(false);
 
     const membersQuery = useQuery({
         queryKey: ['workspace-members', workspace?.id],
@@ -164,6 +184,60 @@ const SettingsPage = ({ user, workspace, onProfileUpdated }: SettingsPageProps) 
         setResetNotice(`${t('settings.resetLinkGenerated')}: ${res.url}`);
     };
 
+    const handleResetWorkspace = async (e: FormEvent) => {
+        e.preventDefault();
+        if (!workspace || !isAdmin) return;
+        setWsResetError(null);
+        setWsResetSuccess(null);
+        setWsResetting(true);
+        try {
+            await apiRequest(`/api/v1/workspaces/${workspace.id}/reset`, {
+                method: 'POST',
+                body: JSON.stringify({
+                    confirmName: wsConfirmName.trim(),
+                    password: wsResetPassword
+                })
+            });
+            setWsConfirmName('');
+            setWsResetPassword('');
+            setWsResetSuccess(t('settings.workspaceResetDone'));
+            onWorkspaceReset();
+        } catch (err) {
+            if (err instanceof ApiClientError) {
+                setWsResetError(err.code);
+            } else {
+                setWsResetError('ERR_INTERNAL');
+            }
+        } finally {
+            setWsResetting(false);
+        }
+    };
+
+    const handleFactoryReset = async (e: FormEvent) => {
+        e.preventDefault();
+        if (!isAdmin) return;
+        setFactoryError(null);
+        setFactoryResetting(true);
+        try {
+            await apiRequest('/api/v1/setup/factory-reset', {
+                method: 'POST',
+                body: JSON.stringify({
+                    confirmPhrase: factoryConfirmPhrase.trim(),
+                    password: factoryPassword
+                })
+            });
+            onFactoryReset();
+        } catch (err) {
+            if (err instanceof ApiClientError) {
+                setFactoryError(err.code);
+            } else {
+                setFactoryError('ERR_INTERNAL');
+            }
+        } finally {
+            setFactoryResetting(false);
+        }
+    };
+
     const inputClass =
         'h-9 w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[13px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none';
 
@@ -196,6 +270,19 @@ const SettingsPage = ({ user, workspace, onProfileUpdated }: SettingsPageProps) 
                 >
                     {t('settings.membersTab')}
                 </button>
+                {isAdmin ? (
+                    <button
+                        type="button"
+                        onClick={() => setTab('reset')}
+                        className={`cursor-pointer border-b-2 px-3 py-2 text-[13px] ${
+                            tab === 'reset'
+                                ? 'border-[var(--negative)] font-medium text-[var(--negative)]'
+                                : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                    >
+                        {t('settings.resetTab')}
+                    </button>
+                ) : null}
             </div>
 
             {tab === 'profile' ? (
@@ -363,7 +450,7 @@ const SettingsPage = ({ user, workspace, onProfileUpdated }: SettingsPageProps) 
                         </div>
                     </form>
                 </div>
-            ) : (
+            ) : tab === 'members' ? (
                 <div className="mt-6 flex flex-col gap-6">
                     {isAdmin ? (
                         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -554,7 +641,162 @@ const SettingsPage = ({ user, workspace, onProfileUpdated }: SettingsPageProps) 
                         </div>
                     </div>
                 </div>
-            )}
+            ) : isAdmin ? (
+                <div className="mt-6 flex flex-col gap-6">
+                    {/* 워크스페이스 데이터 초기화 */}
+                    <form
+                        onSubmit={handleResetWorkspace}
+                        className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5"
+                    >
+                        <div className="flex items-center gap-2 text-[15px] font-medium text-[var(--text-primary)]">
+                            <RotateCcw
+                                size={16}
+                                strokeWidth={1.5}
+                                className="text-[var(--negative)]"
+                            />
+                            {t('settings.workspaceResetTitle')}
+                        </div>
+                        <p className="mt-1.5 text-[13px] leading-[1.55] text-[var(--text-secondary)]">
+                            {t('settings.workspaceResetDesc')}
+                        </p>
+
+                        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <div className="flex flex-col gap-1.5">
+                                <label
+                                    htmlFor="ws-reset-name"
+                                    className="text-[12px] text-[var(--text-secondary)]"
+                                >
+                                    {t('settings.workspaceResetConfirmLabel').replace(
+                                        '{name}',
+                                        workspace?.name ?? ''
+                                    )}
+                                </label>
+                                <input
+                                    id="ws-reset-name"
+                                    required
+                                    value={wsConfirmName}
+                                    onChange={(e) => setWsConfirmName(e.target.value)}
+                                    placeholder={workspace?.name ?? ''}
+                                    className={inputClass}
+                                />
+                            </div>
+                            <div className="flex flex-col gap-1.5">
+                                <label
+                                    htmlFor="ws-reset-pw"
+                                    className="text-[12px] text-[var(--text-secondary)]"
+                                >
+                                    {t('settings.adminPasswordConfirm')}
+                                </label>
+                                <input
+                                    id="ws-reset-pw"
+                                    type="password"
+                                    required
+                                    value={wsResetPassword}
+                                    onChange={(e) => setWsResetPassword(e.target.value)}
+                                    className={inputClass}
+                                />
+                            </div>
+                        </div>
+
+                        {wsResetError ? (
+                            <p className="mt-3 text-[12px] text-[var(--negative)]">
+                                {t(`errors.${wsResetError}`)}
+                            </p>
+                        ) : null}
+
+                        <div className="mt-4 flex items-center justify-between gap-3">
+                            <span className="text-[12px] text-[var(--positive)]">
+                                {wsResetSuccess ?? ''}
+                            </span>
+                            <button
+                                type="submit"
+                                disabled={
+                                    wsResetting ||
+                                    !workspace ||
+                                    wsConfirmName.trim() !== workspace.name.trim() ||
+                                    !wsResetPassword
+                                }
+                                className="h-9 cursor-pointer rounded-[8px] border border-[var(--negative)]/40 bg-[var(--negative)]/12 px-4 text-[13px] font-medium text-[var(--negative)] hover:bg-[var(--negative)]/20 disabled:cursor-default disabled:opacity-45"
+                            >
+                                {wsResetting
+                                    ? t('settings.resetting')
+                                    : t('settings.workspaceResetBtn')}
+                            </button>
+                        </div>
+                    </form>
+
+                    {/* 인스턴스 완전 초기화 */}
+                    <form
+                        onSubmit={handleFactoryReset}
+                        className="rounded-[12px] border border-[var(--negative)]/35 bg-[var(--negative)]/5 p-5"
+                    >
+                        <div className="flex items-center gap-2 text-[15px] font-medium text-[var(--negative)]">
+                            <AlertTriangle size={16} strokeWidth={1.6} />
+                            {t('settings.factoryResetTitle')}
+                        </div>
+                        <p className="mt-1.5 text-[13px] leading-[1.55] text-[var(--text-secondary)]">
+                            {t('settings.factoryResetDesc')}
+                        </p>
+
+                        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <div className="flex flex-col gap-1.5">
+                                <label
+                                    htmlFor="factory-reset-phrase"
+                                    className="text-[12px] text-[var(--text-secondary)]"
+                                >
+                                    {t('settings.factoryResetConfirmLabel')}
+                                </label>
+                                <input
+                                    id="factory-reset-phrase"
+                                    required
+                                    value={factoryConfirmPhrase}
+                                    onChange={(e) => setFactoryConfirmPhrase(e.target.value)}
+                                    placeholder="RESET"
+                                    className={inputClass}
+                                />
+                            </div>
+                            <div className="flex flex-col gap-1.5">
+                                <label
+                                    htmlFor="factory-reset-pw"
+                                    className="text-[12px] text-[var(--text-secondary)]"
+                                >
+                                    {t('settings.adminPasswordConfirm')}
+                                </label>
+                                <input
+                                    id="factory-reset-pw"
+                                    type="password"
+                                    required
+                                    value={factoryPassword}
+                                    onChange={(e) => setFactoryPassword(e.target.value)}
+                                    className={inputClass}
+                                />
+                            </div>
+                        </div>
+
+                        {factoryError ? (
+                            <p className="mt-3 text-[12px] text-[var(--negative)]">
+                                {t(`errors.${factoryError}`)}
+                            </p>
+                        ) : null}
+
+                        <div className="mt-4 flex justify-end">
+                            <button
+                                type="submit"
+                                disabled={
+                                    factoryResetting ||
+                                    factoryConfirmPhrase.trim() !== 'RESET' ||
+                                    !factoryPassword
+                                }
+                                className="h-9 cursor-pointer rounded-[8px] bg-[var(--negative)] px-4 text-[13px] font-medium text-white hover:opacity-90 disabled:cursor-default disabled:opacity-45"
+                            >
+                                {factoryResetting
+                                    ? t('settings.resetting')
+                                    : t('settings.factoryResetBtn')}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            ) : null}
         </div>
     );
 };

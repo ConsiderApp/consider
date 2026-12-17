@@ -133,6 +133,32 @@ const App = () => {
         navigate('/login', { replace: true });
     }, [navigate, queryClient]);
 
+    const handleFactoryResetLocal = useCallback(() => {
+        disconnectWorkspaceEvents();
+        setActiveWorkspaceId(null);
+        queryClient.clear();
+        queryClient.setQueryData<SetupStatus>(['setup-status'], {
+            setupCompleted: false,
+            instanceName: 'Consider',
+            defaultLocale: 'en'
+        });
+        navigate('/setup', { replace: true });
+    }, [navigate, queryClient, setActiveWorkspaceId]);
+
+    const handleWorkspaceResetLocal = useCallback(() => {
+        if (!activeWorkspace) return;
+        const wsId = activeWorkspace.id;
+        queryClient.removeQueries({
+            predicate: (q) =>
+                Array.isArray(q.queryKey) &&
+                q.queryKey.includes(wsId) &&
+                q.queryKey[0] !== 'workspace-members'
+        });
+        void queryClient.invalidateQueries({ queryKey: ['docs-tree', wsId] });
+        void queryClient.invalidateQueries({ queryKey: ['issues', wsId] });
+        void queryClient.invalidateQueries({ queryKey: ['notifications', wsId] });
+    }, [activeWorkspace, queryClient]);
+
     // API가 401을 반환하면(멤버 삭제·세션 만료 등) 즉시 로그인 페이지로 이동
     useEffect(() => {
         setUnauthorizedHandler(forceSignOutLocal);
@@ -162,7 +188,9 @@ const App = () => {
         }
         const disconnect = connectWorkspaceEvents(currentWorkspaceId);
         const unsubscribe = subscribeWorkspaceEvents((event) => {
-            if (event.type === 'member.removed' && event.userId === currentUserId) {
+            if (event.type === 'instance.reset') {
+                handleFactoryResetLocal();
+            } else if (event.type === 'member.removed' && event.userId === currentUserId) {
                 void queryClient.invalidateQueries({ queryKey: ['auth-me'] });
                 if (workspacesCountRef.current <= 1) {
                     forceSignOutLocal();
@@ -229,6 +257,7 @@ const App = () => {
         currentUserId,
         currentWorkspaceId,
         forceSignOutLocal,
+        handleFactoryResetLocal,
         incrementUnreadThread,
         queryClient
     ]);
@@ -401,6 +430,8 @@ const App = () => {
                                                             prev ? { ...prev, user: nextUser } : prev
                                                     );
                                                 }}
+                                                onWorkspaceReset={handleWorkspaceResetLocal}
+                                                onFactoryReset={handleFactoryResetLocal}
                                             />
                                         }
                                     />

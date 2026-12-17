@@ -174,6 +174,22 @@ export class WorkspaceRealtimeHub {
             { onlyUserIds: new Set([userId]) }
         );
     }
+
+    clearWorkspacePresence(workspaceId: string): void {
+        const prefix = `${workspaceId}:`;
+        for (const key of Array.from(this.docPresence.keys())) {
+            if (key.startsWith(prefix)) {
+                this.docPresence.delete(key);
+            }
+        }
+    }
+
+    notifyInstanceReset(): void {
+        this.docPresence.clear();
+        for (const workspaceId of this.clients.keys()) {
+            this.broadcast(workspaceId, { type: 'instance.reset' });
+        }
+    }
 }
 
 export const realtimeHub = new WorkspaceRealtimeHub();

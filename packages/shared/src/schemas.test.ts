@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { extractEntityLinks, extractMentionedUserIds, setupInitSchema } from './schemas.js';
+import {
+    extractEntityLinks,
+    extractMentionedUserIds,
+    factoryResetSchema,
+    resetWorkspaceSchema,
+    setupInitSchema
+} from './schemas.js';
 
 describe('shared schemas & helpers', () => {
     it('normalizes email and issue prefix on setupInitSchema', () => {
@@ -44,5 +50,17 @@ describe('shared schemas & helpers', () => {
             { targetType: 'doc', targetId: 'doc-9', linkKind: 'mention' }
         ]);
         expect(extractMentionedUserIds(doc)).toEqual(['user-1']);
+    });
+
+    it('validates resetWorkspaceSchema and factoryResetSchema confirmation inputs', () => {
+        expect(
+            resetWorkspaceSchema.parse({ password: 'secret-password', confirmName: '  Core  ' })
+        ).toEqual({ password: 'secret-password', confirmName: 'Core' });
+        expect(() =>
+            factoryResetSchema.parse({ password: 'secret-password', confirmPhrase: 'reset' })
+        ).toThrow();
+        expect(
+            factoryResetSchema.parse({ password: 'secret-password', confirmPhrase: 'RESET' })
+        ).toEqual({ password: 'secret-password', confirmPhrase: 'RESET' });
     });
 });
