@@ -65,7 +65,7 @@ import { ConsiderCodeBlock } from './extensions/CodeBlockNode.js';
 import { EntityMentionNode } from './extensions/EntityMentionNode.js';
 import { ImageBlockNode } from './extensions/ImageBlockNode.js';
 import { InlineDateNode } from './extensions/InlineDateNode.js';
-import { InlineMathNode } from './extensions/InlineMathNode.js';
+import { InlineMathNode, type InlineMathEditRequest } from './extensions/InlineMathNode.js';
 import { IssueEmbedNode } from './extensions/IssueEmbedNode.js';
 import {
     LinkEmbedNode,
@@ -173,6 +173,8 @@ interface PastedLinkMenuState {
 interface PendingPromptState {
     kind: PendingBlockKind;
     inlineInsertPos: number | null;
+    editingMathPos: number | null;
+    originalFormula: string | null;
     imageTab: 'upload' | 'link';
     value: string;
     error: string | null;
@@ -224,6 +226,7 @@ const BlockEditor = ({
     const promptActiveRef = useRef(false);
     const promptInsertPosRef = useRef<number | null>(null);
     const filePickingRef = useRef(false);
+    const openEditMathRef = useRef<((req: InlineMathEditRequest) => void) | null>(null);
     const maxUploadMbRef = useRef(maxUploadMb);
     maxUploadMbRef.current = maxUploadMb;
     const onChangeRef = useRef(onChange);
@@ -486,12 +489,14 @@ const BlockEditor = ({
                 IssueEmbedNode.configure({ workspaceId }),
                 EntityMentionNode,
                 InlineDateNode,
-                InlineMathNode,
+                InlineMathNode.configure({
+                    onEditRequest: (req) => openEditMathRef.current?.(req)
+                }),
                 BlockReorderExtension
             ],
             content: initialContent,
-            onUpdate: ({ editor: ed }) => {
-                if (applyingRemoteRef.current) return;
+            onUpdate: ({ editor: ed, transaction }) => {
+                if (applyingRemoteRef.current || transaction.getMeta('skipSync')) return;
                 // 임시 플레이스홀더 블록이 열려 있는 동안에는 DB 자동저장/라이브 중계를 보류
                 let hasPendingBlock = false;
                 ed.state.doc.forEach((child) => {
@@ -968,8 +973,24 @@ const BlockEditor = ({
     const cancelPendingPrompt = useCallback(() => {
         setPendingPrompt((current) => {
             if (!current || !editor) return null;
-            const range = findPendingBlockRange(editor);
             editor.setEditable(true);
+            if (current.editingMathPos !== null) {
+                // 기존 수식 편집 중 Esc 취소: 원래 공식으로 원복
+                const node = editor.state.doc.nodeAt(current.editingMathPos);
+                if (node && node.type.name === 'inlineMath' && current.originalFormula !== null) {
+                    const tr = editor.state.tr
+                        .setNodeMarkup(current.editingMathPos, undefined, {
+                            ...node.attrs,
+                            formula: current.originalFormula
+                        })
+                        .setMeta('addToHistory', false)
+                        .setMeta('skipSync', true);
+                    editor.view.dispatch(tr);
+                }
+                editor.commands.focus();
+                return null;
+            }
+            const range = findPendingBlockRange(editor);
             if (range) {
                 const tr = editor.state.tr.setMeta('addToHistory', false);
                 if (current.inlineInsertPos !== null) {
@@ -987,6 +1008,35 @@ const BlockEditor = ({
             return null;
         });
     }, [editor, findPendingBlockRange]);
+
+    const openEditMathPrompt = useCallback(
+        (req: InlineMathEditRequest) => {
+            if (!editor || promptActiveRef.current) return;
+            setEmojiPicker((prev) => (prev.open ? { ...prev, open: false } : prev));
+            setPastedLinkMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
+            setBlockMenuOpen(false);
+            setGutter((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+            editor.setEditable(false);
+            const anchor = clampPopoverPosition(
+                { top: req.rect.top, bottom: req.rect.bottom, left: req.rect.left },
+                460,
+                140
+            );
+            setPendingPrompt({
+                kind: 'math',
+                inlineInsertPos: null,
+                editingMathPos: req.pos,
+                originalFormula: req.formula,
+                imageTab: 'upload',
+                value: req.formula,
+                error: null,
+                submitting: false,
+                anchor
+            });
+        },
+        [editor]
+    );
+    openEditMathRef.current = openEditMathPrompt;
 
     const closeInlinePrompts = useCallback(() => {
         if (pendingPrompt) {
@@ -1053,6 +1103,8 @@ const BlockEditor = ({
             setPendingPrompt({
                 kind,
                 inlineInsertPos,
+                editingMathPos: null,
+                originalFormula: null,
                 imageTab: 'upload',
                 value: '',
                 error: null,
@@ -1490,6 +1542,19 @@ const BlockEditor = ({
         (nextFormula: string) => {
             setPendingPrompt((prev) => (prev ? { ...prev, value: nextFormula, error: null } : prev));
             if (!editor) return;
+            if (pendingPrompt?.editingMathPos !== null && pendingPrompt?.editingMathPos !== undefined) {
+                const node = editor.state.doc.nodeAt(pendingPrompt.editingMathPos);
+                if (!node || node.type.name !== 'inlineMath') return;
+                const tr = editor.state.tr
+                    .setNodeMarkup(pendingPrompt.editingMathPos, undefined, {
+                        ...node.attrs,
+                        formula: nextFormula || ' '
+                    })
+                    .setMeta('addToHistory', false)
+                    .setMeta('skipSync', true);
+                editor.view.dispatch(tr);
+                return;
+            }
             const range = findPendingBlockRange(editor);
             if (!range) return;
             const node = editor.state.doc.nodeAt(range.pos);
@@ -1499,7 +1564,7 @@ const BlockEditor = ({
                 .setMeta('addToHistory', false);
             editor.view.dispatch(tr);
         },
-        [editor, findPendingBlockRange]
+        [editor, findPendingBlockRange, pendingPrompt?.editingMathPos]
     );
 
     const replacePendingWithNodes = useCallback(
@@ -1533,10 +1598,31 @@ const BlockEditor = ({
         e?.preventDefault();
         if (!editor || !pendingPrompt || pendingPrompt.submitting) return;
 
-        const { kind, value, inlineInsertPos } = pendingPrompt;
+        const { kind, value, inlineInsertPos, editingMathPos } = pendingPrompt;
         const trimmed = value.trim();
 
         if (kind === 'math') {
+            if (editingMathPos !== null) {
+                editor.setEditable(true);
+                const node = editor.state.doc.nodeAt(editingMathPos);
+                if (node && node.type.name === 'inlineMath') {
+                    if (!trimmed) {
+                        editor.view.dispatch(
+                            editor.state.tr.delete(editingMathPos, editingMathPos + node.nodeSize)
+                        );
+                    } else {
+                        editor.view.dispatch(
+                            editor.state.tr.setNodeMarkup(editingMathPos, undefined, {
+                                ...node.attrs,
+                                formula: trimmed
+                            })
+                        );
+                    }
+                }
+                editor.commands.focus();
+                setPendingPrompt(null);
+                return;
+            }
             if (!trimmed) {
                 cancelPendingPrompt();
                 return;
@@ -2020,7 +2106,11 @@ const BlockEditor = ({
                         className="fixed inset-0 z-40"
                         onMouseDown={(e) => {
                             e.preventDefault();
-                            cancelPendingPrompt();
+                            if (pendingPrompt.editingMathPos !== null) {
+                                void handleSubmitPendingPrompt();
+                            } else {
+                                cancelPendingPrompt();
+                            }
                         }}
                         onWheel={(e) => e.preventDefault()}
                     />
