@@ -111,7 +111,10 @@
     "autosave30s": "30초마다",
     "autosave60s": "1분마다 (기본)",
     "autosave120s": "2분마다",
-    "autosave300s": "5분마다"
+    "autosave300s": "5분마다",
+    "maxUploadLabel": "이미지·파일 최대 업로드 크기",
+    "maxUploadDesc": "이미지 또는 첨부파일 1개당 업로드 가능한 최대 용량을 지정합니다 (관리자 전용)",
+    "maxUploadSaved": "최대 업로드 크기가 저장되었습니다"
   },
   "pages": {
     "documentsTitle": "문서",
@@ -167,6 +170,7 @@
     "copiedLocal": "로컬 Markdown 복사됨",
     "uploading": "이미지 업로드 중",
     "uploadFailed": "업로드 실패",
+    "uploadTooLarge": "파일 크기가 최대 업로드 제한({maxMb}MB)을 초과했습니다",
     "emptyTree": "작성된 문서가 없습니다",
     "titlePlaceholder": "제목 없음"
   },
@@ -217,7 +221,11 @@
     "createPagePrompt": "새 페이지 제목 입력",
     "createIssuePrompt": "새 이슈 제목 입력",
     "convertSelectionToIssue": "선택 영역으로 이슈 생성",
-    "mentionEmpty": "일치하는 항목이 없습니다"
+    "mentionEmpty": "일치하는 항목이 없습니다",
+    "linkPasteTitle": "링크 표시 방식",
+    "linkAsUrl": "그냥 링크 (URL)",
+    "linkAsEmbed": "임베드로 넣기",
+    "linkAsMention": "멘션으로 넣기"
   },
   "links": {
     "backlinks": "역링크",
@@ -316,6 +324,7 @@
     "ERR_EMAIL_ALREADY_EXISTS": "이미 사용 중인 이메일입니다",
     "ERR_TOKEN_INVALID_OR_EXPIRED": "유효하지 않거나 만료된 링크입니다",
     "ERR_UPLOAD_INVALID_TYPE": "허용되지 않는 파일 형식입니다",
+    "ERR_UPLOAD_TOO_LARGE": "파일 크기가 서버 최대 업로드 제한을 초과했습니다",
     "ERR_INTERNAL": "예기치 않은 서버 오류가 발생했습니다"
   }
 }

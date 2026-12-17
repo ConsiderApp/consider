@@ -240,6 +240,14 @@ export const MIGRATIONS: readonly SqlMigration[] = [
             CREATE INDEX IF NOT EXISTS idx_document_versions_doc_created
                 ON document_versions(document_id, created_at DESC);
         `
+    },
+    {
+        version: '0004',
+        name: 'instance_max_upload_mb',
+        sql: `
+            ALTER TABLE instance_settings
+                ADD COLUMN IF NOT EXISTS max_upload_mb INTEGER NOT NULL DEFAULT 10;
+        `
     }
 ];
 

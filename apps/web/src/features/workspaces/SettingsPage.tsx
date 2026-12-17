@@ -14,6 +14,8 @@ import { useUIStore } from '../../lib/useUIStore.js';
 interface SettingsPageProps {
     user: SessionUserDto;
     workspace: WorkspaceSummaryDto | null;
+    maxUploadMb: number;
+    onMaxUploadMbChanged: (nextMb: number) => void;
     onProfileUpdated: (nextUser: SessionUserDto) => void;
     onWorkspaceReset: () => void;
     onFactoryReset: () => void;
@@ -22,6 +24,8 @@ interface SettingsPageProps {
 const SettingsPage = ({
     user,
     workspace,
+    maxUploadMb,
+    onMaxUploadMbChanged,
     onProfileUpdated,
     onWorkspaceReset,
     onFactoryReset
@@ -74,6 +78,7 @@ const SettingsPage = ({
     const [factoryPassword, setFactoryPassword] = useState('');
     const [factoryError, setFactoryError] = useState<string | null>(null);
     const [factoryResetting, setFactoryResetting] = useState(false);
+    const [uploadLimitNotice, setUploadLimitNotice] = useState<string | null>(null);
 
     const membersQuery = useQuery({
         queryKey: ['workspace-members', workspace?.id],
@@ -182,6 +187,17 @@ const SettingsPage = ({
         });
         await navigator.clipboard?.writeText(res.url).catch(() => undefined);
         setResetNotice(`${t('settings.resetLinkGenerated')}: ${res.url}`);
+    };
+
+    const handleUpdateMaxUploadMb = async (nextMb: number) => {
+        if (!isAdmin) return;
+        setUploadLimitNotice(null);
+        const res = await apiRequest<{ maxUploadMb: number }>('/api/v1/setup/settings', {
+            method: 'PATCH',
+            body: JSON.stringify({ maxUploadMb: nextMb })
+        });
+        onMaxUploadMbChanged(res.maxUploadMb);
+        setUploadLimitNotice(t('settings.maxUploadSaved'));
     };
 
     const handleResetWorkspace = async (e: FormEvent) => {
@@ -386,6 +402,41 @@ const SettingsPage = ({
                                 </select>
                             </div>
                         </div>
+
+                        {isAdmin ? (
+                            <div className="border-t border-[var(--border-hairline)] pt-4">
+                                <div className="flex flex-wrap items-center justify-between gap-4">
+                                    <div>
+                                        <h2 className="text-[15px] font-medium text-[var(--text-primary)]">
+                                            {t('settings.maxUploadLabel')}
+                                        </h2>
+                                        <p className="mt-1 text-[12px] text-[var(--text-muted)]">
+                                            {t('settings.maxUploadDesc')}
+                                        </p>
+                                        {uploadLimitNotice ? (
+                                            <p className="mt-1 text-[12px] text-[var(--positive)]">
+                                                {uploadLimitNotice}
+                                            </p>
+                                        ) : null}
+                                    </div>
+                                    <select
+                                        aria-label={t('settings.maxUploadLabel')}
+                                        value={maxUploadMb}
+                                        onChange={(e) =>
+                                            void handleUpdateMaxUploadMb(Number(e.target.value))
+                                        }
+                                        className="h-9 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[13px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                                    >
+                                        <option value={2}>2 MB</option>
+                                        <option value={5}>5 MB</option>
+                                        <option value={10}>10 MB</option>
+                                        <option value={20}>20 MB</option>
+                                        <option value={50}>50 MB</option>
+                                        <option value={100}>100 MB</option>
+                                    </select>
+                                </div>
+                            </div>
+                        ) : null}
                     </div>
 
                     <form

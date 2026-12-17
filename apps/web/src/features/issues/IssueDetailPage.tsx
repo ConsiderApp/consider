@@ -24,9 +24,10 @@ import { useUIStore } from '../../lib/useUIStore.js';
 
 interface IssueDetailPageProps {
     workspace: WorkspaceSummaryDto | null;
+    maxUploadMb?: number;
 }
 
-const IssueDetailPage = ({ workspace }: IssueDetailPageProps) => {
+const IssueDetailPage = ({ workspace, maxUploadMb = 10 }: IssueDetailPageProps) => {
     const { issueId = '' } = useParams();
     const { t, formatDate } = useI18n();
     const { inspectorWidth, setInspectorWidth } = useUIStore();
@@ -219,6 +220,7 @@ const IssueDetailPage = ({ workspace }: IssueDetailPageProps) => {
                             workspaceId={wsId}
                             initialContent={issue.descriptionJson}
                             enableIssueIntegration={false}
+                            maxUploadMb={maxUploadMb}
                             onChange={scheduleDescriptionSave}
                         />
                     </div>

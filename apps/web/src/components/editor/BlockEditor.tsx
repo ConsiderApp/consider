@@ -6,7 +6,6 @@ import type {
     ProseMirrorDoc,
     SearchHitDto
 } from '@consider/shared';
-import Image from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
 import Placeholder from '@tiptap/extension-placeholder';
 import Table from '@tiptap/extension-table';
@@ -15,6 +14,7 @@ import TableHeader from '@tiptap/extension-table-header';
 import TableRow from '@tiptap/extension-table-row';
 import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
+import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { common, createLowlight } from 'lowlight';
@@ -23,10 +23,12 @@ import {
     ArrowDown,
     ArrowUp,
     AtSign,
+    Bookmark,
     Calendar,
     CheckSquare,
     ChevronRight,
     Code,
+    ExternalLink,
     FilePlus2,
     FileText,
     Film,
@@ -59,9 +61,15 @@ import { BlockReorderExtension } from './extensions/BlockReorderExtension.js';
 import { CalloutNode } from './extensions/CalloutNode.js';
 import { ConsiderCodeBlock } from './extensions/CodeBlockNode.js';
 import { EntityMentionNode } from './extensions/EntityMentionNode.js';
+import { ImageBlockNode } from './extensions/ImageBlockNode.js';
 import { InlineDateNode } from './extensions/InlineDateNode.js';
 import { InlineMathNode } from './extensions/InlineMathNode.js';
 import { IssueEmbedNode } from './extensions/IssueEmbedNode.js';
+import {
+    LinkEmbedNode,
+    LinkMentionNode,
+    parseExternalHttpUrl
+} from './extensions/LinkNodes.js';
 import {
     ToggleBlockNode,
     ToggleContentNode,
@@ -76,6 +84,36 @@ import {
 const lowlight = createLowlight(common);
 const BLOCK_DRAG_MIME = 'application/x-consider-block';
 const EMPTY_COLLABORATORS: DocPresenceUserDto[] = [];
+const DRAG_SCROLL_EDGE_PX = 88;
+const DRAG_SCROLL_MAX_SPEED = 18;
+
+function findScrollableAncestor(el: HTMLElement | null): HTMLElement | null {
+    let cur = el?.parentElement ?? null;
+    while (cur) {
+        const style = window.getComputedStyle(cur);
+        if (
+            (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+            cur.scrollHeight > cur.clientHeight
+        ) {
+            return cur;
+        }
+        cur = cur.parentElement;
+    }
+    return null;
+}
+
+function clampPopoverPosition(
+    coords: { top: number; bottom: number; left: number },
+    width = 360,
+    height = 120
+): { top: number; left: number } {
+    const top = Math.max(
+        12,
+        Math.min(coords.bottom + 8, window.innerHeight - height - 12)
+    );
+    const left = Math.max(12, Math.min(coords.left, window.innerWidth - width - 12));
+    return { top, left };
+}
 
 const QUICK_EMOJIS = [
     '😀', '😊', '😂', '🤔', '🙌', '👍', '👏', '🔥',
@@ -118,6 +156,17 @@ interface DropIndicatorState {
     top: number;
 }
 
+interface PastedLinkMenuState {
+    open: boolean;
+    url: string;
+    host: string;
+    label: string;
+    from: number;
+    to: number;
+    top: number;
+    left: number;
+}
+
 interface BlockEditorProps {
     docId: string;
     workspaceId: string;
@@ -131,6 +180,7 @@ interface BlockEditorProps {
     externalSync?: { seq: number; contentJson: ProseMirrorDoc } | null;
     editorRef?: React.MutableRefObject<Editor | null>;
     enableIssueIntegration?: boolean;
+    maxUploadMb?: number;
 }
 
 const BlockEditor = ({
@@ -145,16 +195,24 @@ const BlockEditor = ({
     remoteCollaborators = EMPTY_COLLABORATORS,
     externalSync = null,
     editorRef,
-    enableIssueIntegration = true
+    enableIssueIntegration = true,
+    maxUploadMb = 10
 }: BlockEditorProps) => {
     const { t } = useI18n();
     const containerRef = useRef<HTMLDivElement>(null);
     const isComposingRef = useRef(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const dragBlockIdxRef = useRef<number | null>(null);
+    const dragClientYRef = useRef<number | null>(null);
+    const dragScrollRafRef = useRef<number | null>(null);
     const didDragRef = useRef(false);
     const trimmingRef = useRef(false);
     const applyingRemoteRef = useRef(false);
+    const promptActiveRef = useRef(false);
+    const promptInsertPosRef = useRef<number | null>(null);
+    const filePickingRef = useRef(false);
+    const maxUploadMbRef = useRef(maxUploadMb);
+    maxUploadMbRef.current = maxUploadMb;
     const onChangeRef = useRef(onChange);
     onChangeRef.current = onChange;
     const onPointerMoveRef = useRef(onPointerMove);
@@ -165,6 +223,7 @@ const BlockEditor = ({
     const [gutter, setGutter] = useState<GutterState>({ visible: false, top: 0, blockIndex: 0 });
     const [blockMenuOpen, setBlockMenuOpen] = useState(false);
     const [dropIndicator, setDropIndicator] = useState<DropIndicatorState | null>(null);
+    const [uploadErrorMsg, setUploadErrorMsg] = useState<string | null>(null);
 
     const [slash, setSlash] = useState<SlashState>({
         open: false,
@@ -188,6 +247,10 @@ const BlockEditor = ({
     const [mentionHits, setMentionHits] = useState<SearchHitDto[]>([]);
     const [mentionIdx, setMentionIdx] = useState(0);
 
+    const [promptAnchor, setPromptAnchor] = useState<{ top: number; left: number }>({
+        top: 120,
+        left: 120
+    });
     const [inlineIssueOpen, setInlineIssueOpen] = useState(false);
     const [inlineIssueTitle, setInlineIssueTitle] = useState('');
     const [creatingIssue, setCreatingIssue] = useState(false);
@@ -204,14 +267,48 @@ const BlockEditor = ({
         top: 0,
         left: 0
     });
+    const [pastedLinkMenu, setPastedLinkMenu] = useState<PastedLinkMenuState>({
+        open: false,
+        url: '',
+        host: '',
+        label: '',
+        from: 0,
+        to: 0,
+        top: 0,
+        left: 0
+    });
     const [selectionBar, setSelectionBar] = useState<{ open: boolean; top: number; left: number }>({
         open: false,
         top: 0,
         left: 0
     });
 
+    promptActiveRef.current =
+        inlinePageOpen ||
+        inlineVideoOpen ||
+        inlineMathOpen ||
+        inlineIssueOpen ||
+        emojiPicker.open ||
+        pastedLinkMenu.open ||
+        filePickingRef.current;
+
+    const showUploadError = useCallback((msg: string) => {
+        setUploadErrorMsg(msg);
+        window.setTimeout(() => {
+            setUploadErrorMsg((cur) => (cur === msg ? null : cur));
+        }, 5000);
+    }, []);
+
     const uploadImageFile = useCallback(
         async (file: File): Promise<string | null> => {
+            const limitMb = maxUploadMbRef.current;
+            const maxBytes = limitMb * 1024 * 1024;
+            if (file.size > maxBytes) {
+                onUploadStatus?.('error');
+                showUploadError(t('docs.uploadTooLarge').replace('{maxMb}', String(limitMb)));
+                return null;
+            }
+            setUploadErrorMsg(null);
             onUploadStatus?.('uploading');
             try {
                 const form = new FormData();
@@ -222,6 +319,19 @@ const BlockEditor = ({
                     body: form
                 });
                 if (!res.ok) {
+                    const errBody = (await res.json().catch(() => null)) as {
+                        error?: { code?: string; details?: { maxMb?: number } };
+                    } | null;
+                    if (errBody?.error?.code === 'ERR_UPLOAD_TOO_LARGE') {
+                        showUploadError(
+                            t('docs.uploadTooLarge').replace(
+                                '{maxMb}',
+                                String(errBody.error.details?.maxMb ?? limitMb)
+                            )
+                        );
+                    } else if (errBody?.error?.code) {
+                        showUploadError(t(`errors.${errBody.error.code}`));
+                    }
                     onUploadStatus?.('error');
                     return null;
                 }
@@ -233,7 +343,7 @@ const BlockEditor = ({
                 return null;
             }
         },
-        [onUploadStatus, workspaceId]
+        [onUploadStatus, showUploadError, t, workspaceId]
     );
 
     const syncGutterToSelection = useCallback((ed: Editor) => {
@@ -366,9 +476,11 @@ const BlockEditor = ({
                 TableRow,
                 TableHeader,
                 TableCell,
-                Image.configure({ inline: false }),
+                ImageBlockNode,
                 VideoNode,
                 Link.configure({ openOnClick: false, autolink: true }),
+                LinkEmbedNode,
+                LinkMentionNode,
                 CalloutNode,
                 ToggleBlockNode,
                 ToggleSummaryNode,
@@ -382,6 +494,7 @@ const BlockEditor = ({
             content: initialContent,
             onUpdate: ({ editor: ed }) => {
                 if (applyingRemoteRef.current) return;
+                setPastedLinkMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
                 onChangeRef.current(trimTrailingEmptyBlocksJson(ed.getJSON() as ProseMirrorDoc));
                 detectTriggers(ed);
                 syncGutterToSelection(ed);
@@ -402,7 +515,9 @@ const BlockEditor = ({
             },
             onSelectionUpdate: ({ editor: ed }) => {
                 if (applyingRemoteRef.current) return;
-                pruneTrailingEmptyBlocks(ed, false);
+                if (!promptActiveRef.current) {
+                    pruneTrailingEmptyBlocks(ed, false);
+                }
                 detectTriggers(ed);
                 syncGutterToSelection(ed);
                 const wrapper = containerRef.current;
@@ -421,32 +536,84 @@ const BlockEditor = ({
                 }
             },
             onBlur: ({ editor: ed }) => {
-                pruneTrailingEmptyBlocks(ed, true);
+                // 인라인 입력창·이모지·파일 선택기·링크 메뉴가 열려 있을 때는 현재 빈 블록을 보존
+                if (!promptActiveRef.current) {
+                    pruneTrailingEmptyBlocks(ed, true);
+                }
             },
             editorProps: {
                 handlePaste: (view, event) => {
                     const files = Array.from(event.clipboardData?.files ?? []).filter((f) =>
                         f.type.startsWith('image/')
                     );
-                    if (files.length === 0) {
-                        return false;
+                    if (files.length > 0) {
+                        event.preventDefault();
+                        for (const file of files) {
+                            void uploadImageFile(file).then((url) => {
+                                if (!url) return;
+                                const { state } = view;
+                                const imgNode = state.schema.nodes.image!.create({
+                                    src: url,
+                                    alt: file.name
+                                });
+                                const paraNode = state.schema.nodes.paragraph!.create();
+                                const { $from } = state.selection;
+                                const insertPos =
+                                    $from.depth >= 1 ? $from.after(1) : state.doc.content.size;
+                                const isEmptyCurrentBlock =
+                                    $from.depth === 1 &&
+                                    $from.parent.type.name === 'paragraph' &&
+                                    $from.parent.content.size === 0;
+                                const tr = isEmptyCurrentBlock
+                                    ? state.tr.replaceWith(
+                                          $from.before(1),
+                                          $from.after(1),
+                                          [imgNode, paraNode]
+                                      )
+                                    : state.tr.insert(insertPos, [imgNode, paraNode]);
+                                view.dispatch(tr);
+                            });
+                        }
+                        return true;
                     }
-                    event.preventDefault();
-                    for (const file of files) {
-                        void uploadImageFile(file).then((url) => {
-                            if (url) {
-                                view.dispatch(
-                                    view.state.tr.replaceSelectionWith(
-                                        view.state.schema.nodes.image!.create({
-                                            src: url,
-                                            alt: file.name
-                                        })
-                                    )
-                                );
+
+                    // 단독 http(s) URL 붙여넣기: 클릭 가능한 링크로 삽입하고 노션 스타일 선택 메뉴(URL/임베드/멘션) 표시
+                    const plain = event.clipboardData?.getData('text/plain')?.trim() ?? '';
+                    const parsedUrl = parseExternalHttpUrl(plain);
+                    if (parsedUrl && view.state.selection.$from.parent.type.name !== 'codeBlock') {
+                        event.preventDefault();
+                        const { from, to } = view.state.selection;
+                        const linkMark = view.state.schema.marks.link?.create({
+                            href: parsedUrl.url
+                        });
+                        const textNode = view.state.schema.text(
+                            parsedUrl.url,
+                            linkMark ? [linkMark] : undefined
+                        );
+                        view.dispatch(view.state.tr.replaceWith(from, to, textNode));
+                        const insertedTo = from + parsedUrl.url.length;
+                        requestAnimationFrame(() => {
+                            try {
+                                const coords = view.coordsAtPos(insertedTo);
+                                const anchor = clampPopoverPosition(coords, 224, 136);
+                                setPastedLinkMenu({
+                                    open: true,
+                                    url: parsedUrl.url,
+                                    host: parsedUrl.host,
+                                    label: parsedUrl.label,
+                                    from,
+                                    to: insertedTo,
+                                    top: anchor.top,
+                                    left: anchor.left
+                                });
+                            } catch {
+                                // ignore transient coords lookup
                             }
                         });
+                        return true;
                     }
-                    return true;
+
+                    return false;
                 },
                 handleDrop: (view, event) => {
                     // 블록 핸들 드래그는 래퍼 onDrop이 처리하므로 ProseMirror 기본 드롭 무시
@@ -466,16 +633,19 @@ const BlockEditor = ({
                     const pos = view.posAtCoords({ left: event.clientX, top: event.clientY });
                     for (const file of files) {
                         void uploadImageFile(file).then((url) => {
-                            if (url) {
-                                const node = view.state.schema.nodes.image!.create({
-                                    src: url,
-                                    alt: file.name
-                                });
-                                const tr = pos
-                                    ? view.state.tr.insert(pos.pos, node)
-                                    : view.state.tr.replaceSelectionWith(node);
-                                view.dispatch(tr);
-                            }
+                            if (!url) return;
+                            const { state } = view;
+                            const imgNode = state.schema.nodes.image!.create({
+                                src: url,
+                                alt: file.name
+                            });
+                            const paraNode = state.schema.nodes.paragraph!.create();
+                            const resolved = pos
+                                ? state.doc.resolve(Math.min(pos.pos, state.doc.content.size))
+                                : state.selection.$from;
+                            const insertPos =
+                                resolved.depth >= 1 ? resolved.after(1) : state.doc.content.size;
+                            view.dispatch(state.tr.insert(insertPos, [imgNode, paraNode]));
                         });
                     }
                     return true;
@@ -559,9 +729,9 @@ const BlockEditor = ({
         [editor]
     );
 
-    // insertIndex(0..childCount) 슬롯으로 최상위 블록 이동
+    // insertIndex(0..childCount) 슬롯으로 최상위 블록 이동 (드롭 시 스크롤 위치 고정해 맨 아래 점프 방지)
     const moveBlockToInsertIndex = useCallback(
-        (fromIdx: number, insertIndex: number) => {
+        (fromIdx: number, insertIndex: number, preserveScroll = false) => {
             if (!editor) return;
             const doc = editor.state.doc;
             if (
@@ -578,6 +748,9 @@ const BlockEditor = ({
             const fromRange = getTopLevelRange(fromIdx);
             if (!fromRange) return;
 
+            const scrollEl = findScrollableAncestor(containerRef.current);
+            const savedScrollTop = scrollEl?.scrollTop ?? 0;
+
             const movingNode = doc.child(fromIdx);
             const rawTargetPos =
                 insertIndex === doc.childCount
@@ -589,7 +762,20 @@ const BlockEditor = ({
             const adjustedPos =
                 rawTargetPos > fromRange.start ? rawTargetPos - movingNode.nodeSize : rawTargetPos;
             tr.insert(adjustedPos, movingNode);
-            editor.view.dispatch(tr.scrollIntoView());
+            const safePos = Math.min(Math.max(1, adjustedPos + 1), tr.doc.content.size);
+            tr.setSelection(TextSelection.near(tr.doc.resolve(safePos)));
+
+            if (preserveScroll) {
+                editor.view.dispatch(tr);
+                if (scrollEl) {
+                    scrollEl.scrollTop = savedScrollTop;
+                    requestAnimationFrame(() => {
+                        scrollEl.scrollTop = savedScrollTop;
+                    });
+                }
+            } else {
+                editor.view.dispatch(tr.scrollIntoView());
+            }
             setBlockMenuOpen(false);
         },
         [editor, getTopLevelRange]
@@ -664,11 +850,19 @@ const BlockEditor = ({
         }
     };
 
-    const handleBlockDragOver = (e: React.DragEvent<HTMLDivElement>) => {
-        if (dragBlockIdxRef.current === null) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
+    const stopDragAutoScroll = useCallback(() => {
+        if (dragScrollRafRef.current !== null) {
+            cancelAnimationFrame(dragScrollRafRef.current);
+            dragScrollRafRef.current = null;
+        }
+        dragClientYRef.current = null;
+    }, []);
 
+    useEffect(() => {
+        return () => stopDragAutoScroll();
+    }, [stopDragAutoScroll]);
+
+    const updateDropIndicatorForY = useCallback((clientY: number) => {
         const wrapper = containerRef.current;
         const pmRoot = wrapper?.querySelector('.ProseMirror');
         if (!wrapper || !pmRoot) return;
@@ -681,7 +875,7 @@ const BlockEditor = ({
 
         for (let i = 0; i < children.length; i++) {
             const r = children[i]!.getBoundingClientRect();
-            if (e.clientY < r.top + r.height / 2) {
+            if (clientY < r.top + r.height / 2) {
                 setDropIndicator({
                     insertIndex: i,
                     top: Math.max(0, r.top - wRect.top - 4)
@@ -695,6 +889,44 @@ const BlockEditor = ({
             insertIndex: children.length,
             top: lastRect.bottom - wRect.top + 4
         });
+    }, []);
+
+    const ensureDragAutoScroll = useCallback(() => {
+        if (dragScrollRafRef.current !== null) return;
+        const tick = () => {
+            if (dragBlockIdxRef.current === null || dragClientYRef.current === null) {
+                dragScrollRafRef.current = null;
+                return;
+            }
+            const scrollEl = findScrollableAncestor(containerRef.current);
+            if (scrollEl) {
+                const rect = scrollEl.getBoundingClientRect();
+                const y = dragClientYRef.current;
+                let delta = 0;
+                if (y < rect.top + DRAG_SCROLL_EDGE_PX) {
+                    const ratio = Math.min(1, Math.max(0.15, (rect.top + DRAG_SCROLL_EDGE_PX - y) / DRAG_SCROLL_EDGE_PX));
+                    delta = -Math.round(ratio * DRAG_SCROLL_MAX_SPEED);
+                } else if (y > rect.bottom - DRAG_SCROLL_EDGE_PX) {
+                    const ratio = Math.min(1, Math.max(0.15, (y - (rect.bottom - DRAG_SCROLL_EDGE_PX)) / DRAG_SCROLL_EDGE_PX));
+                    delta = Math.round(ratio * DRAG_SCROLL_MAX_SPEED);
+                }
+                if (delta !== 0) {
+                    scrollEl.scrollTop += delta;
+                    updateDropIndicatorForY(y);
+                }
+            }
+            dragScrollRafRef.current = requestAnimationFrame(tick);
+        };
+        dragScrollRafRef.current = requestAnimationFrame(tick);
+    }, [updateDropIndicatorForY]);
+
+    const handleBlockDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+        if (dragBlockIdxRef.current === null) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        dragClientYRef.current = e.clientY;
+        ensureDragAutoScroll();
+        updateDropIndicatorForY(e.clientY);
     };
 
     const handleBlockDrop = (e: React.DragEvent<HTMLDivElement>) => {
@@ -705,10 +937,11 @@ const BlockEditor = ({
 
         const targetInsert = dropIndicator?.insertIndex;
         dragBlockIdxRef.current = null;
+        stopDragAutoScroll();
         setDropIndicator(null);
 
         if (targetInsert !== undefined) {
-            moveBlockToInsertIndex(fromIdx, targetInsert);
+            moveBlockToInsertIndex(fromIdx, targetInsert, true);
         }
     };
 
@@ -718,6 +951,20 @@ const BlockEditor = ({
         setInlineVideoOpen(false);
         setInlineMathOpen(false);
         setEmojiPicker((prev) => (prev.open ? { ...prev, open: false } : prev));
+        setPastedLinkMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
+    }, []);
+
+    // 인라인 입력창을 상단이 아닌 현재 커서 위치에 고정하고, 삽입 좌표를 저장해 blur 시 블록 점프 차단
+    const capturePromptLocation = useCallback((ed: Editor, width = 360, height = 96) => {
+        const pos = ed.state.selection.from;
+        promptInsertPosRef.current = pos;
+        promptActiveRef.current = true;
+        try {
+            const coords = ed.view.coordsAtPos(pos);
+            setPromptAnchor(clampPopoverPosition(coords, width, height));
+        } catch {
+            // fallback keeps previous anchor
+        }
     }, []);
 
     const openScopedMention = useCallback(
@@ -815,8 +1062,9 @@ const BlockEditor = ({
                           label: t('editor.blocks.subPage'),
                           keywords: 'page subpage doc document 페이지 하위 문서 생성',
                           icon: FilePlus2,
-                          run: () => {
+                          run: (ed: Editor) => {
                               closeInlinePrompts();
+                              capturePromptLocation(ed, 360, 84);
                               setInlinePageTitle('');
                               setInlinePageOpen(true);
                           }
@@ -895,8 +1143,20 @@ const BlockEditor = ({
                 label: t('editor.blocks.image'),
                 keywords: 'image photo upload 이미지 사진',
                 icon: ImageIcon,
-                run: () => {
+                run: (ed: Editor) => {
                     closeInlinePrompts();
+                    promptInsertPosRef.current = ed.state.selection.from;
+                    filePickingRef.current = true;
+                    promptActiveRef.current = true;
+                    window.addEventListener(
+                        'focus',
+                        () => {
+                            window.setTimeout(() => {
+                                filePickingRef.current = false;
+                            }, 300);
+                        },
+                        { once: true }
+                    );
                     fileInputRef.current?.click();
                 }
             },
@@ -906,8 +1166,9 @@ const BlockEditor = ({
                 label: t('editor.blocks.video'),
                 keywords: 'video youtube vimeo mp4 동영상 영상 비디오',
                 icon: Film,
-                run: () => {
+                run: (ed: Editor) => {
                     closeInlinePrompts();
+                    capturePromptLocation(ed, 380, 96);
                     setInlineVideoUrl('');
                     setInlineVideoError(false);
                     setInlineVideoOpen(true);
@@ -938,8 +1199,9 @@ const BlockEditor = ({
                           label: t('editor.blocks.issueEmbed'),
                           keywords: 'issue task ticket 이슈 생성 임베드',
                           icon: SquarePlus,
-                          run: () => {
+                          run: (ed: Editor) => {
                               closeInlinePrompts();
+                              capturePromptLocation(ed, 360, 84);
                               setInlineIssueTitle('');
                               setInlineIssueOpen(true);
                           }
@@ -962,11 +1224,14 @@ const BlockEditor = ({
                 icon: Smile,
                 run: (ed: Editor) => {
                     closeInlinePrompts();
+                    promptInsertPosRef.current = ed.state.selection.from;
+                    promptActiveRef.current = true;
                     const coords = ed.view.coordsAtPos(ed.state.selection.from);
+                    const anchor = clampPopoverPosition(coords, 264, 220);
                     setEmojiPicker({
                         open: true,
-                        top: Math.min(coords.bottom + 6, window.innerHeight - 230),
-                        left: Math.min(coords.left, window.innerWidth - 280)
+                        top: anchor.top,
+                        left: anchor.left
                     });
                 }
             },
@@ -976,14 +1241,22 @@ const BlockEditor = ({
                 label: t('editor.blocks.inlineMath'),
                 keywords: 'math equation formula latex katex 수학 공식 수식',
                 icon: Sigma,
-                run: () => {
+                run: (ed: Editor) => {
                     closeInlinePrompts();
+                    capturePromptLocation(ed, 360, 84);
                     setInlineMathFormula('');
                     setInlineMathOpen(true);
                 }
             }
         ],
-        [closeInlinePrompts, enableIssueIntegration, onSubPageCreated, openScopedMention, t]
+        [
+            capturePromptLocation,
+            closeInlinePrompts,
+            enableIssueIntegration,
+            onSubPageCreated,
+            openScopedMention,
+            t
+        ]
     );
 
     const filteredCommands = useMemo(() => {
@@ -1042,11 +1315,16 @@ const BlockEditor = ({
     );
 
     useEffect(() => {
-        if (!slash.open && !mention.open && !blockMenuOpen) {
+        if (!slash.open && !mention.open && !blockMenuOpen && !pastedLinkMenu.open) {
             return;
         }
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.isComposing) {
+                return;
+            }
+            if (pastedLinkMenu.open && e.key === 'Escape') {
+                e.preventDefault();
+                setPastedLinkMenu((prev) => ({ ...prev, open: false }));
                 return;
             }
             if (blockMenuOpen && e.key === 'Escape') {
@@ -1100,11 +1378,17 @@ const BlockEditor = ({
         mention.open,
         mentionHits.length,
         mentionIdx,
+        pastedLinkMenu.open,
         runSlashCommand,
         selectMentionHit,
         slash.open,
         slashIdx
     ]);
+
+    const getSavedPromptPos = useCallback((ed: Editor): number => {
+        const raw = promptInsertPosRef.current ?? ed.state.selection.from;
+        return Math.max(1, Math.min(raw, ed.state.doc.content.size));
+    }, []);
 
     const handleCreateSubPage = async (e: FormEvent) => {
         e.preventDefault();
@@ -1118,9 +1402,10 @@ const BlockEditor = ({
                 method: 'POST',
                 body: JSON.stringify({ parentId: docId, title: trimmed })
             });
+            const targetPos = getSavedPromptPos(editor);
             editor
                 .chain()
-                .focus()
+                .focus(targetPos)
                 .insertEntityMention({
                     entityType: 'doc',
                     entityId: created.id,
@@ -1128,6 +1413,7 @@ const BlockEditor = ({
                 })
                 .run();
             onSubPageCreated(created);
+            promptInsertPosRef.current = null;
             setInlinePageOpen(false);
             setInlinePageTitle('');
         } finally {
@@ -1143,7 +1429,9 @@ const BlockEditor = ({
             setInlineVideoError(true);
             return;
         }
-        editor.chain().focus().insertVideoBlock(inlineVideoUrl.trim()).run();
+        const targetPos = getSavedPromptPos(editor);
+        editor.chain().focus(targetPos).insertVideoBlock(inlineVideoUrl.trim()).run();
+        promptInsertPosRef.current = null;
         setInlineVideoOpen(false);
         setInlineVideoUrl('');
         setInlineVideoError(false);
@@ -1154,7 +1442,9 @@ const BlockEditor = ({
         if (!editor) return;
         const trimmed = inlineMathFormula.trim();
         if (!trimmed) return;
-        editor.chain().focus().insertInlineMath(trimmed).run();
+        const targetPos = getSavedPromptPos(editor);
+        editor.chain().focus(targetPos).insertInlineMath(trimmed).run();
+        promptInsertPosRef.current = null;
         setInlineMathOpen(false);
         setInlineMathFormula('');
     };
@@ -1171,11 +1461,52 @@ const BlockEditor = ({
                 method: 'POST',
                 body: JSON.stringify({ title: trimmed })
             });
-            editor.chain().focus().insertIssueEmbed(created.id).run();
+            const targetPos = getSavedPromptPos(editor);
+            editor.chain().focus(targetPos).insertIssueEmbed(created.id).run();
+            promptInsertPosRef.current = null;
             setInlineIssueOpen(false);
             setInlineIssueTitle('');
         } finally {
             setCreatingIssue(false);
+        }
+    };
+
+    const handleConvertPastedLink = (mode: 'url' | 'embed' | 'mention') => {
+        if (!editor) return;
+        const menu = pastedLinkMenu;
+        setPastedLinkMenu((prev) => ({ ...prev, open: false }));
+        if (mode === 'url') {
+            editor.chain().focus().run();
+            return;
+        }
+        const maxPos = editor.state.doc.content.size;
+        const from = Math.max(0, Math.min(menu.from, maxPos));
+        const to = Math.max(from, Math.min(menu.to, maxPos));
+        if (mode === 'mention') {
+            editor
+                .chain()
+                .focus()
+                .deleteRange({ from, to })
+                .insertLinkMention({ url: menu.url, label: menu.label })
+                .run();
+            return;
+        }
+        // 동영상 링크(YouTube/Vimeo)는 동영상 플레이어 임베드, 일반 URL은 북마크 임베드 카드로 변환
+        const video = parseVideoSource(menu.url);
+        if (video?.kind === 'embed') {
+            editor
+                .chain()
+                .focus()
+                .deleteRange({ from, to })
+                .insertVideoBlock(menu.url)
+                .run();
+        } else {
+            editor
+                .chain()
+                .focus()
+                .deleteRange({ from, to })
+                .insertLinkEmbed({ url: menu.url, title: menu.label, host: menu.host })
+                .run();
         }
     };
 
@@ -1234,11 +1565,12 @@ const BlockEditor = ({
         setSlashIdx(0);
     };
 
+    // 하단 빈 공간 클릭 시 맨 아래가 빈 단락이 아니면 새 빈 단락을 자동 생성해 즉시 입력 가능하게 함
     const focusBottomLine = useCallback(() => {
         if (!editor) return;
         const { doc } = editor.state;
         const lastChild = doc.lastChild;
-        if (lastChild && lastChild.type.name === 'paragraph') {
+        if (lastChild && lastChild.type.name === 'paragraph' && lastChild.content.size === 0) {
             editor.chain().focus('end').run();
             return;
         }
@@ -1251,6 +1583,7 @@ const BlockEditor = ({
     }, [editor]);
 
     const handleFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        filePickingRef.current = false;
         const file = e.target.files?.[0];
         e.target.value = '';
         if (!file || !editor) {
@@ -1258,7 +1591,24 @@ const BlockEditor = ({
         }
         const url = await uploadImageFile(file);
         if (url) {
-            editor.chain().focus().setImage({ src: url, alt: file.name }).run();
+            const { state } = editor;
+            const targetPos = getSavedPromptPos(editor);
+            const resolved = state.doc.resolve(targetPos);
+            const imgNode = state.schema.nodes.image!.create({ src: url, alt: file.name });
+            const paraNode = state.schema.nodes.paragraph!.create();
+            const isEmptyBlock =
+                resolved.depth === 1 &&
+                resolved.parent.type.name === 'paragraph' &&
+                resolved.parent.content.size === 0;
+            const tr = isEmptyBlock
+                ? state.tr.replaceWith(resolved.before(1), resolved.after(1), [imgNode, paraNode])
+                : state.tr.insert(
+                      resolved.depth >= 1 ? resolved.after(1) : state.doc.content.size,
+                      [imgNode, paraNode]
+                  );
+            editor.view.dispatch(tr);
+            editor.commands.focus();
+            promptInsertPosRef.current = null;
         }
     };
 
@@ -1372,6 +1722,7 @@ const BlockEditor = ({
                         }}
                         onDragEnd={() => {
                             dragBlockIdxRef.current = null;
+                            stopDragAutoScroll();
                             setDropIndicator(null);
                             window.setTimeout(() => {
                                 didDragRef.current = false;
@@ -1457,10 +1808,24 @@ const BlockEditor = ({
                 </div>
             ) : null}
 
+            {uploadErrorMsg ? (
+                <div className="mb-3 flex items-center justify-between gap-2 rounded-[8px] border border-[var(--negative)]/40 bg-[var(--negative)]/10 px-3 py-2 text-[12px] text-[var(--negative)]">
+                    <span>{uploadErrorMsg}</span>
+                    <button
+                        type="button"
+                        onClick={() => setUploadErrorMsg(null)}
+                        className="cursor-pointer text-[11px] underline"
+                    >
+                        {t('common.dismiss')}
+                    </button>
+                </div>
+            ) : null}
+
             {inlinePageOpen ? (
                 <form
                     onSubmit={handleCreateSubPage}
-                    className="mb-3 flex items-center gap-2 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5"
+                    style={{ top: promptAnchor.top, left: promptAnchor.left }}
+                    className="fixed z-50 flex w-[360px] max-w-[calc(100vw-24px)] items-center gap-2 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5 shadow-lg"
                 >
                     <FilePlus2 size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent)]" />
                     <input
@@ -1471,6 +1836,7 @@ const BlockEditor = ({
                         onKeyDown={(e) => {
                             if (e.key === 'Escape') {
                                 setInlinePageOpen(false);
+                                editor?.commands.focus();
                             }
                         }}
                         placeholder={t('editor.createPagePrompt')}
@@ -1485,7 +1851,10 @@ const BlockEditor = ({
                     </button>
                     <button
                         type="button"
-                        onClick={() => setInlinePageOpen(false)}
+                        onClick={() => {
+                            setInlinePageOpen(false);
+                            editor?.commands.focus();
+                        }}
                         className="h-7 cursor-pointer rounded-[6px] px-2 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     >
                         {t('common.cancel')}
@@ -1496,7 +1865,8 @@ const BlockEditor = ({
             {inlineVideoOpen ? (
                 <form
                     onSubmit={handleInsertVideo}
-                    className="mb-3 flex flex-wrap items-center gap-2 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5"
+                    style={{ top: promptAnchor.top, left: promptAnchor.left }}
+                    className="fixed z-50 flex w-[380px] max-w-[calc(100vw-24px)] flex-wrap items-center gap-2 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5 shadow-lg"
                 >
                     <Film size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent)]" />
                     <input
@@ -1508,10 +1878,13 @@ const BlockEditor = ({
                             setInlineVideoError(false);
                         }}
                         onKeyDown={(e) => {
-                            if (e.key === 'Escape') setInlineVideoOpen(false);
+                            if (e.key === 'Escape') {
+                                setInlineVideoOpen(false);
+                                editor?.commands.focus();
+                            }
                         }}
                         placeholder={t('editor.videoUrlPrompt')}
-                        className="h-8 min-w-[220px] flex-1 bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                        className="h-8 min-w-[180px] flex-1 bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                     />
                     <button
                         type="submit"
@@ -1521,7 +1894,10 @@ const BlockEditor = ({
                     </button>
                     <button
                         type="button"
-                        onClick={() => setInlineVideoOpen(false)}
+                        onClick={() => {
+                            setInlineVideoOpen(false);
+                            editor?.commands.focus();
+                        }}
                         className="h-7 cursor-pointer rounded-[6px] px-2 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     >
                         {t('common.cancel')}
@@ -1537,7 +1913,8 @@ const BlockEditor = ({
             {inlineMathOpen ? (
                 <form
                     onSubmit={handleInsertMath}
-                    className="mb-3 flex items-center gap-2 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5"
+                    style={{ top: promptAnchor.top, left: promptAnchor.left }}
+                    className="fixed z-50 flex w-[360px] max-w-[calc(100vw-24px)] items-center gap-2 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5 shadow-lg"
                 >
                     <Sigma size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent)]" />
                     <input
@@ -1546,7 +1923,10 @@ const BlockEditor = ({
                         value={inlineMathFormula}
                         onChange={(e) => setInlineMathFormula(e.target.value)}
                         onKeyDown={(e) => {
-                            if (e.key === 'Escape') setInlineMathOpen(false);
+                            if (e.key === 'Escape') {
+                                setInlineMathOpen(false);
+                                editor?.commands.focus();
+                            }
                         }}
                         placeholder={t('editor.mathFormulaPrompt')}
                         className="font-mono-tabular h-8 flex-1 bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
@@ -1559,7 +1939,10 @@ const BlockEditor = ({
                     </button>
                     <button
                         type="button"
-                        onClick={() => setInlineMathOpen(false)}
+                        onClick={() => {
+                            setInlineMathOpen(false);
+                            editor?.commands.focus();
+                        }}
                         className="h-7 cursor-pointer rounded-[6px] px-2 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     >
                         {t('common.cancel')}
@@ -1570,7 +1953,8 @@ const BlockEditor = ({
             {inlineIssueOpen ? (
                 <form
                     onSubmit={handleCreateInlineIssue}
-                    className="mb-3 flex items-center gap-2 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5"
+                    style={{ top: promptAnchor.top, left: promptAnchor.left }}
+                    className="fixed z-50 flex w-[360px] max-w-[calc(100vw-24px)] items-center gap-2 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5 shadow-lg"
                 >
                     <SquarePlus size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent)]" />
                     <input
@@ -1578,6 +1962,12 @@ const BlockEditor = ({
                         type="text"
                         value={inlineIssueTitle}
                         onChange={(e) => setInlineIssueTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                                setInlineIssueOpen(false);
+                                editor?.commands.focus();
+                            }
+                        }}
                         placeholder={t('editor.createIssuePrompt')}
                         className="h-8 flex-1 bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                     />
@@ -1590,12 +1980,52 @@ const BlockEditor = ({
                     </button>
                     <button
                         type="button"
-                        onClick={() => setInlineIssueOpen(false)}
+                        onClick={() => {
+                            setInlineIssueOpen(false);
+                            editor?.commands.focus();
+                        }}
                         className="h-7 cursor-pointer rounded-[6px] px-2 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     >
                         {t('common.cancel')}
                     </button>
                 </form>
+            ) : null}
+
+            {pastedLinkMenu.open ? (
+                <div
+                    style={{ top: pastedLinkMenu.top, left: pastedLinkMenu.left }}
+                    onMouseDown={(e) => e.preventDefault()}
+                    role="menu"
+                    className="fixed z-50 w-[224px] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1.5 shadow-lg"
+                >
+                    <div className="px-2 py-1 text-[10px] font-medium text-[var(--text-muted)]">
+                        {t('editor.linkPasteTitle')}
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => handleConvertPastedLink('url')}
+                        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                    >
+                        <ExternalLink size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                        <span>{t('editor.linkAsUrl')}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => handleConvertPastedLink('embed')}
+                        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                    >
+                        <Bookmark size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                        <span>{t('editor.linkAsEmbed')}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => handleConvertPastedLink('mention')}
+                        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                    >
+                        <AtSign size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                        <span>{t('editor.linkAsMention')}</span>
+                    </button>
+                </div>
             ) : null}
 
             <EditorContent editor={editor} />
@@ -1692,7 +2122,11 @@ const BlockEditor = ({
                                 key={emoji}
                                 type="button"
                                 onClick={() => {
-                                    editor?.chain().focus().insertContent(emoji).run();
+                                    if (editor) {
+                                        const targetPos = getSavedPromptPos(editor);
+                                        editor.chain().focus(targetPos).insertContent(emoji).run();
+                                        promptInsertPosRef.current = null;
+                                    }
                                     setEmojiPicker((p) => ({ ...p, open: false }));
                                 }}
                                 className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[16px] hover:bg-[var(--bg-raised)]"

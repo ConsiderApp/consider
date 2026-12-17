@@ -30,6 +30,10 @@ export function extractPlainText(doc: unknown): string {
             parts.push(n.attrs.date);
         } else if (n.type === 'inlineMath' && typeof n.attrs?.formula === 'string') {
             parts.push(n.attrs.formula);
+        } else if (n.type === 'linkMention' && typeof n.attrs?.label === 'string') {
+            parts.push(n.attrs.label);
+        } else if (n.type === 'linkEmbed' && typeof n.attrs?.url === 'string') {
+            parts.push(String(n.attrs.title ?? n.attrs.url));
         }
         if (Array.isArray(n.content)) {
             for (const child of n.content) {
@@ -85,6 +89,11 @@ function renderInline(nodes?: PMNode[]): string {
             }
             if (n.type === 'inlineMath') {
                 return `$${String(n.attrs?.formula ?? '')}$`;
+            }
+            if (n.type === 'linkMention') {
+                const label = String(n.attrs?.label ?? n.attrs?.url ?? '');
+                const url = String(n.attrs?.url ?? '');
+                return `[${label}](${url})`;
             }
             if (n.type === 'image') {
                 const alt = String(n.attrs?.alt ?? '');
@@ -159,6 +168,11 @@ function renderBlock(node: PMNode, indent = ''): string {
             return `![${String(node.attrs?.alt ?? '')}](${String(node.attrs?.src ?? '')})`;
         case 'videoBlock':
             return `[video](${String(node.attrs?.src ?? '')})`;
+        case 'linkEmbed': {
+            const url = String(node.attrs?.url ?? '');
+            const title = String(node.attrs?.title ?? url);
+            return `[${title}](${url})`;
+        }
         case 'table': {
             const rows = node.content ?? [];
             const lines = rows.map((row) => {

@@ -111,7 +111,10 @@
     "autosave30s": "Every 30 seconds",
     "autosave60s": "Every 1 minute (default)",
     "autosave120s": "Every 2 minutes",
-    "autosave300s": "Every 5 minutes"
+    "autosave300s": "Every 5 minutes",
+    "maxUploadLabel": "Maximum image/file upload size",
+    "maxUploadDesc": "Maximum size allowed per uploaded image or attachment (admin only)",
+    "maxUploadSaved": "Upload size limit updated"
   },
   "pages": {
     "documentsTitle": "Documents",
@@ -167,6 +170,7 @@
     "copiedLocal": "Local Markdown copied",
     "uploading": "Uploading image",
     "uploadFailed": "Upload failed",
+    "uploadTooLarge": "File exceeds the maximum upload size ({maxMb} MB)",
     "emptyTree": "No documents yet",
     "titlePlaceholder": "Untitled"
   },
@@ -217,7 +221,11 @@
     "createPagePrompt": "New page title",
     "createIssuePrompt": "New issue title",
     "convertSelectionToIssue": "Create issue from selection",
-    "mentionEmpty": "No matches"
+    "mentionEmpty": "No matches",
+    "linkPasteTitle": "Paste link as",
+    "linkAsUrl": "Keep URL",
+    "linkAsEmbed": "Create embed",
+    "linkAsMention": "Mention link"
   },
   "links": {
     "backlinks": "Backlinks",
@@ -316,6 +324,7 @@
     "ERR_EMAIL_ALREADY_EXISTS": "An account with this email already exists",
     "ERR_TOKEN_INVALID_OR_EXPIRED": "This link is invalid or has expired",
     "ERR_UPLOAD_INVALID_TYPE": "This file type is not allowed",
+    "ERR_UPLOAD_TOO_LARGE": "File exceeds the server upload size limit",
     "ERR_INTERNAL": "An unexpected server error occurred"
   }
 }

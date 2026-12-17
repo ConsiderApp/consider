@@ -84,6 +84,10 @@ export const factoryResetSchema = z.object({
     confirmPhrase: z.literal('RESET')
 });
 
+export const updateInstanceSettingsSchema = z.object({
+    maxUploadMb: z.number().int().min(1).max(100)
+});
+
 export interface WorkspaceMemberDto {
     userId: string;
     email: string;

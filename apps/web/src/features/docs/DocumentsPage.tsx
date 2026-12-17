@@ -43,13 +43,14 @@ import VersionHistoryPanel from './VersionHistoryPanel.js';
 interface DocumentsPageProps {
     workspace: WorkspaceSummaryDto | null;
     currentUserId: string;
+    maxUploadMb?: number;
 }
 
 const LIVE_THROTTLE_MS = 280;
 const POINTER_THROTTLE_MS = 90;
 const LOCAL_TYPING_GRACE_MS = 450;
 
-const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
+const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: DocumentsPageProps) => {
     const { docId } = useParams();
     const { t, formatDate } = useI18n();
     const {
@@ -1146,12 +1147,33 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
                             <div
                                 ref={editorScrollRef}
                                 onMouseDown={(e) => {
-                                    if (e.target !== e.currentTarget) return;
+                                    const target = e.target as HTMLElement | null;
+                                    if (
+                                        !target ||
+                                        target.closest(
+                                            '.ProseMirror, input, textarea, button, a, aside, form, [role="menu"], [role="listbox"]'
+                                        )
+                                    ) {
+                                        return;
+                                    }
                                     const ed = editorRef.current;
                                     if (!ed) return;
+                                    const pmRoot =
+                                        editorScrollRef.current?.querySelector('.ProseMirror');
+                                    const lastBlock = pmRoot?.lastElementChild;
+                                    if (
+                                        lastBlock &&
+                                        e.clientY < lastBlock.getBoundingClientRect().bottom
+                                    ) {
+                                        return;
+                                    }
                                     e.preventDefault();
                                     const lastChild = ed.state.doc.lastChild;
-                                    if (lastChild && lastChild.type.name === 'paragraph') {
+                                    if (
+                                        lastChild &&
+                                        lastChild.type.name === 'paragraph' &&
+                                        lastChild.content.size === 0
+                                    ) {
                                         ed.chain().focus('end').run();
                                     } else {
                                         const endPos = ed.state.doc.content.size;
@@ -1198,6 +1220,7 @@ const DocumentsPage = ({ workspace, currentUserId }: DocumentsPageProps) => {
                                             workspaceId={wsId}
                                             initialContent={docQuery.data.contentJson}
                                             editorRef={editorRef}
+                                            maxUploadMb={maxUploadMb}
                                             remoteCollaborators={collaborators}
                                             externalSync={externalSync}
                                             onPointerMove={handlePointerMove}

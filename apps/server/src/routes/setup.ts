@@ -2,10 +2,12 @@ import {
     ERROR_CODES,
     factoryResetSchema,
     setupInitSchema,
+    updateInstanceSettingsSchema,
     type Locale
 } from '@consider/shared';
 import { and, eq, inArray } from 'drizzle-orm';
 import { Hono } from 'hono';
+import { config } from '../config.js';
 import { db } from '../db/client.js';
 import {
     authTokens,
@@ -39,7 +41,46 @@ setupRoutes.get('/status', async (c) => {
         data: {
             setupCompleted: settings?.setupCompleted ?? false,
             instanceName: settings?.instanceName ?? 'Consider',
-            defaultLocale: (settings?.defaultLocale === 'ko' ? 'ko' : 'en') as Locale
+            defaultLocale: (settings?.defaultLocale === 'ko' ? 'ko' : 'en') as Locale,
+            maxUploadMb: settings?.maxUploadMb ?? config.maxUploadMb
+        }
+    });
+});
+
+// 인스턴스 전역 설정 변경 (관리자 전용: 최대 파일 업로드 크기 등)
+setupRoutes.patch('/settings', requireAuth, async (c) => {
+    const user = c.get('user');
+    const body = updateInstanceSettingsSchema.parse(await c.req.json());
+
+    const [adminMembership] = await db
+        .select({ role: workspaceMembers.role })
+        .from(workspaceMembers)
+        .where(
+            and(
+                eq(workspaceMembers.userId, user.id),
+                inArray(workspaceMembers.role, ['owner', 'admin'])
+            )
+        )
+        .limit(1);
+
+    if (!adminMembership) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
+
+    const [updated] = await db
+        .update(instanceSettings)
+        .set({
+            maxUploadMb: body.maxUploadMb,
+            updatedAt: new Date()
+        })
+        .where(eq(instanceSettings.id, 1))
+        .returning({
+            maxUploadMb: instanceSettings.maxUploadMb
+        });
+
+    return c.json({
+        data: {
+            maxUploadMb: updated?.maxUploadMb ?? body.maxUploadMb
         }
     });
 });
@@ -165,6 +206,7 @@ setupRoutes.post('/factory-reset', requireAuth, async (c) => {
                 instanceName: 'Consider',
                 defaultLocale: 'en',
                 setupCompleted: false,
+                maxUploadMb: config.maxUploadMb,
                 updatedAt: new Date()
             })
             .where(eq(instanceSettings.id, 1));

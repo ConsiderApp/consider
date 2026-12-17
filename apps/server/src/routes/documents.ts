@@ -31,7 +31,7 @@ import {
     recordDocumentVersion
 } from '../services/document-versions.js';
 import { getCollaboratorColor, realtimeHub } from '../services/realtime.js';
-import { sanitizeFilename } from '../services/upload-security.js';
+import { buildContentDisposition, sanitizeFilename } from '../services/upload-security.js';
 
 export const documentRoutes = new Hono<{ Variables: AuthContextVariables }>();
 
@@ -350,7 +350,7 @@ documentRoutes.get('/:id/export.md', async (c) => {
         status: 200,
         headers: {
             'Content-Type': 'text/markdown; charset=utf-8',
-            'Content-Disposition': `attachment; filename="${filename}"`,
+            'Content-Disposition': buildContentDisposition('attachment', filename),
             'X-Content-Type-Options': 'nosniff'
         }
     });

@@ -71,6 +71,7 @@ interface SetupStatus {
     setupCompleted: boolean;
     instanceName: string;
     defaultLocale: Locale;
+    maxUploadMb?: number;
 }
 
 interface AuthMeResponse {
@@ -384,6 +385,7 @@ const App = () => {
                                             <DocumentsPage
                                                 workspace={activeWorkspace}
                                                 currentUserId={authData.user.id}
+                                                maxUploadMb={setupQuery.data?.maxUploadMb ?? 10}
                                             />
                                         }
                                     />
@@ -393,6 +395,7 @@ const App = () => {
                                             <DocumentsPage
                                                 workspace={activeWorkspace}
                                                 currentUserId={authData.user.id}
+                                                maxUploadMb={setupQuery.data?.maxUploadMb ?? 10}
                                             />
                                         }
                                     />
@@ -402,7 +405,12 @@ const App = () => {
                                     />
                                     <Route
                                         path="/issues/:issueId"
-                                        element={<IssueDetailPage workspace={activeWorkspace} />}
+                                        element={
+                                            <IssueDetailPage
+                                                workspace={activeWorkspace}
+                                                maxUploadMb={setupQuery.data?.maxUploadMb ?? 10}
+                                            />
+                                        }
                                     />
                                     <Route
                                         path="/inbox"
@@ -423,6 +431,16 @@ const App = () => {
                                             <SettingsPage
                                                 user={authData.user}
                                                 workspace={activeWorkspace}
+                                                maxUploadMb={setupQuery.data?.maxUploadMb ?? 10}
+                                                onMaxUploadMbChanged={(nextMb) => {
+                                                    queryClient.setQueryData<SetupStatus>(
+                                                        ['setup-status'],
+                                                        (prev) =>
+                                                            prev
+                                                                ? { ...prev, maxUploadMb: nextMb }
+                                                                : prev
+                                                    );
+                                                }}
                                                 onProfileUpdated={(nextUser) => {
                                                     queryClient.setQueryData<AuthMeResponse | null>(
                                                         ['auth-me'],

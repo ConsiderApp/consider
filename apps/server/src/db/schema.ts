@@ -18,6 +18,7 @@ export const instanceSettings = pgTable('instance_settings', {
     instanceName: text('instance_name').notNull().default('Consider'),
     defaultLocale: text('default_locale').notNull().default('en'),
     setupCompleted: boolean('setup_completed').notNull().default(false),
+    maxUploadMb: integer('max_upload_mb').notNull().default(10),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
 });
 

@@ -77,5 +77,6 @@ export const config = {
     sessionCookieName: 'consider_session',
     sessionTtlDays: 14,
     uploadDir: process.env.UPLOAD_DIR ?? resolve(process.cwd(), '../../data/uploads'),
+    maxUploadMb: Math.min(100, Math.max(1, Number(process.env.MAX_UPLOAD_MB ?? 10) || 10)),
     trashRetentionDays: Number(process.env.TRASH_RETENTION_DAYS ?? 30)
 } as const;

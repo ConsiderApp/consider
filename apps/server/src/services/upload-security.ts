@@ -61,10 +61,17 @@ function detectBinaryMime(buf: Buffer): string | null {
 export function validateUploadedFile(
     buffer: Buffer,
     declaredMime: string,
-    originalName: string
+    originalName: string,
+    maxBytes = MAX_UPLOAD_BYTES
 ): { mimeType: string; safeOriginalName: string } {
-    if (buffer.length === 0 || buffer.length > MAX_UPLOAD_BYTES) {
-        throw new AppError(400, ERROR_CODES.VALIDATION, { maxBytes: MAX_UPLOAD_BYTES });
+    if (buffer.length === 0) {
+        throw new AppError(400, ERROR_CODES.VALIDATION, { field: 'file' });
+    }
+    if (buffer.length > maxBytes) {
+        throw new AppError(413, ERROR_CODES.UPLOAD_TOO_LARGE, {
+            maxBytes,
+            maxMb: Math.round(maxBytes / (1024 * 1024))
+        });
     }
 
     const normalizedMime = declaredMime.split(';')[0]?.trim().toLowerCase() ?? '';
@@ -110,4 +117,22 @@ export function validateUploadedFile(
 export function sanitizeFilename(name: string): string {
     const base = name.replace(/[/\\]/g, '_').replace(/[^\w.\-\uAC00-\uD7A3 ]/g, '').trim();
     return (base || 'file').slice(0, 120);
+}
+
+// HTTP 헤더는 ByteString(0x00~0xFF)만 허용하므로 한글 등 비ASCII 파일명은 RFC 5987 인코딩 적용
+export function buildContentDisposition(
+    disposition: 'inline' | 'attachment',
+    filename: string
+): string {
+    const safe = sanitizeFilename(filename).replace(/["\r\n]/g, '');
+    const extMatch = /\.([a-zA-Z0-9]{1,10})$/.exec(safe);
+    const ext = extMatch ? `.${extMatch[1]}` : '';
+    const stem = ext ? safe.slice(0, -ext.length) : safe;
+    const asciiStem = stem.replace(/[^\x20-\x7E]/g, '').trim();
+    const asciiFallback = `${asciiStem || 'file'}${ext}`.replace(/["\\]/g, '_');
+    const encodedUtf8 = encodeURIComponent(safe || asciiFallback).replace(
+        /['()*]/g,
+        (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
+    );
+    return `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`;
 }
