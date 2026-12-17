@@ -28,6 +28,7 @@ import {
     CheckSquare,
     ChevronRight,
     Code,
+    CornerDownLeft,
     ExternalLink,
     FilePlus2,
     FileText,
@@ -52,6 +53,7 @@ import {
     Table as TableIcon,
     Trash2,
     Type,
+    Upload,
     User
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
@@ -70,6 +72,7 @@ import {
     LinkMentionNode,
     parseExternalHttpUrl
 } from './extensions/LinkNodes.js';
+import { PendingBlockNode, type PendingBlockKind } from './extensions/PendingBlockNode.js';
 import {
     ToggleBlockNode,
     ToggleContentNode,
@@ -167,6 +170,16 @@ interface PastedLinkMenuState {
     left: number;
 }
 
+interface PendingPromptState {
+    kind: PendingBlockKind;
+    inlineInsertPos: number | null;
+    imageTab: 'upload' | 'link';
+    value: string;
+    error: string | null;
+    submitting: boolean;
+    anchor: { top: number; left: number };
+}
+
 interface BlockEditorProps {
     docId: string;
     workspaceId: string;
@@ -247,21 +260,8 @@ const BlockEditor = ({
     const [mentionHits, setMentionHits] = useState<SearchHitDto[]>([]);
     const [mentionIdx, setMentionIdx] = useState(0);
 
-    const [promptAnchor, setPromptAnchor] = useState<{ top: number; left: number }>({
-        top: 120,
-        left: 120
-    });
-    const [inlineIssueOpen, setInlineIssueOpen] = useState(false);
-    const [inlineIssueTitle, setInlineIssueTitle] = useState('');
+    const [pendingPrompt, setPendingPrompt] = useState<PendingPromptState | null>(null);
     const [creatingIssue, setCreatingIssue] = useState(false);
-    const [inlinePageOpen, setInlinePageOpen] = useState(false);
-    const [inlinePageTitle, setInlinePageTitle] = useState('');
-    const [creatingPage, setCreatingPage] = useState(false);
-    const [inlineVideoOpen, setInlineVideoOpen] = useState(false);
-    const [inlineVideoUrl, setInlineVideoUrl] = useState('');
-    const [inlineVideoError, setInlineVideoError] = useState(false);
-    const [inlineMathOpen, setInlineMathOpen] = useState(false);
-    const [inlineMathFormula, setInlineMathFormula] = useState('');
     const [emojiPicker, setEmojiPicker] = useState<{ open: boolean; top: number; left: number }>({
         open: false,
         top: 0,
@@ -284,10 +284,7 @@ const BlockEditor = ({
     });
 
     promptActiveRef.current =
-        inlinePageOpen ||
-        inlineVideoOpen ||
-        inlineMathOpen ||
-        inlineIssueOpen ||
+        pendingPrompt !== null ||
         emojiPicker.open ||
         pastedLinkMenu.open ||
         filePickingRef.current;
@@ -481,6 +478,7 @@ const BlockEditor = ({
                 Link.configure({ openOnClick: false, autolink: true }),
                 LinkEmbedNode,
                 LinkMentionNode,
+                PendingBlockNode,
                 CalloutNode,
                 ToggleBlockNode,
                 ToggleSummaryNode,
@@ -494,6 +492,14 @@ const BlockEditor = ({
             content: initialContent,
             onUpdate: ({ editor: ed }) => {
                 if (applyingRemoteRef.current) return;
+                // 임시 플레이스홀더 블록이 열려 있는 동안에는 DB 자동저장/라이브 중계를 보류
+                let hasPendingBlock = false;
+                ed.state.doc.forEach((child) => {
+                    if (child.type.name === 'pendingBlock') {
+                        hasPendingBlock = true;
+                    }
+                });
+                if (hasPendingBlock) return;
                 setPastedLinkMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
                 onChangeRef.current(trimTrailingEmptyBlocksJson(ed.getJSON() as ProseMirrorDoc));
                 detectTriggers(ed);
@@ -812,7 +818,7 @@ const BlockEditor = ({
             false
         );
 
-        if (blockMenuOpen || dragBlockIdxRef.current !== null) return;
+        if (blockMenuOpen || dragBlockIdxRef.current !== null || promptActiveRef.current) return;
         const pmRoot = wrapper.querySelector('.ProseMirror');
         if (!pmRoot) return;
 
@@ -945,27 +951,133 @@ const BlockEditor = ({
         }
     };
 
-    const closeInlinePrompts = useCallback(() => {
-        setInlinePageOpen(false);
-        setInlineIssueOpen(false);
-        setInlineVideoOpen(false);
-        setInlineMathOpen(false);
-        setEmojiPicker((prev) => (prev.open ? { ...prev, open: false } : prev));
-        setPastedLinkMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
+    const findPendingBlockRange = useCallback((ed: Editor) => {
+        let found: { pos: number; end: number } | null = null;
+        let offset = 0;
+        for (let i = 0; i < ed.state.doc.childCount; i++) {
+            const child = ed.state.doc.child(i);
+            if (child.type.name === 'pendingBlock') {
+                found = { pos: offset, end: offset + child.nodeSize };
+                break;
+            }
+            offset += child.nodeSize;
+        }
+        return found;
     }, []);
 
-    // 인라인 입력창을 상단이 아닌 현재 커서 위치에 고정하고, 삽입 좌표를 저장해 blur 시 블록 점프 차단
-    const capturePromptLocation = useCallback((ed: Editor, width = 360, height = 96) => {
-        const pos = ed.state.selection.from;
-        promptInsertPosRef.current = pos;
-        promptActiveRef.current = true;
-        try {
-            const coords = ed.view.coordsAtPos(pos);
-            setPromptAnchor(clampPopoverPosition(coords, width, height));
-        } catch {
-            // fallback keeps previous anchor
+    const cancelPendingPrompt = useCallback(() => {
+        setPendingPrompt((current) => {
+            if (!current || !editor) return null;
+            const range = findPendingBlockRange(editor);
+            editor.setEditable(true);
+            if (range) {
+                const tr = editor.state.tr.setMeta('addToHistory', false);
+                if (current.inlineInsertPos !== null) {
+                    tr.delete(range.pos, range.end);
+                    const safePos = Math.max(1, Math.min(current.inlineInsertPos, tr.doc.content.size));
+                    tr.setSelection(TextSelection.near(tr.doc.resolve(safePos)));
+                } else {
+                    const para = editor.state.schema.nodes.paragraph!.create();
+                    tr.replaceWith(range.pos, range.end, para);
+                    tr.setSelection(TextSelection.near(tr.doc.resolve(range.pos + 1)));
+                }
+                editor.view.dispatch(tr);
+            }
+            editor.commands.focus();
+            return null;
+        });
+    }, [editor, findPendingBlockRange]);
+
+    const closeInlinePrompts = useCallback(() => {
+        if (pendingPrompt) {
+            cancelPendingPrompt();
         }
-    }, []);
+        setEmojiPicker((prev) => (prev.open ? { ...prev, open: false } : prev));
+        setPastedLinkMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
+    }, [cancelPendingPrompt, pendingPrompt]);
+
+    // 임시 플레이스홀더 블록을 현재 위치에 삽입하고, 아래에 입력 팝오버를 고정하며 에디터 편집/이동을 잠금
+    const openPendingPrompt = useCallback(
+        (ed: Editor, kind: PendingBlockKind) => {
+            setEmojiPicker((prev) => (prev.open ? { ...prev, open: false } : prev));
+            setPastedLinkMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
+            setBlockMenuOpen(false);
+            setGutter((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+
+            const labelMap: Record<PendingBlockKind, string> = {
+                math: t('editor.pendingMathPlaceholder'),
+                video: t('editor.pendingVideoPlaceholder'),
+                image: t('editor.pendingImagePlaceholder'),
+                page: t('editor.pendingPagePlaceholder'),
+                issue: t('editor.pendingIssuePlaceholder')
+            };
+
+            const { state } = ed;
+            const { $from } = state.selection;
+            const isEmptyCurrentBlock =
+                $from.depth === 1 &&
+                $from.parent.type.name === 'paragraph' &&
+                $from.parent.content.size === 0;
+
+            const inlineInsertPos =
+                !isEmptyCurrentBlock && (kind === 'math' || kind === 'page') ? $from.pos : null;
+
+            const pendingNode = state.schema.nodes.pendingBlock!.create({
+                kind,
+                label: labelMap[kind],
+                preview: ''
+            });
+
+            const existing = findPendingBlockRange(ed);
+            const tr = state.tr.setMeta('addToHistory', false);
+            if (existing) {
+                tr.delete(existing.pos, existing.end);
+            }
+
+            const mappedFrom = tr.mapping.map($from.pos);
+            const resolved = tr.doc.resolve(Math.min(mappedFrom, tr.doc.content.size));
+            if (isEmptyCurrentBlock && resolved.depth === 1) {
+                tr.replaceWith(resolved.before(1), resolved.after(1), pendingNode);
+            } else {
+                const insertAt = resolved.depth >= 1 ? resolved.after(1) : tr.doc.content.size;
+                tr.insert(insertAt, pendingNode);
+            }
+            ed.view.dispatch(tr);
+            ed.setEditable(false);
+
+            const fallbackCoords = ed.view.coordsAtPos(Math.min($from.pos, ed.state.doc.content.size));
+            const cardWidth = kind === 'math' ? 460 : 340;
+            const cardHeight = kind === 'image' ? 190 : 150;
+            const initialAnchor = clampPopoverPosition(fallbackCoords, cardWidth, cardHeight);
+
+            setPendingPrompt({
+                kind,
+                inlineInsertPos,
+                imageTab: 'upload',
+                value: '',
+                error: null,
+                submitting: false,
+                anchor: initialAnchor
+            });
+
+            requestAnimationFrame(() => {
+                const blockEl = containerRef.current?.querySelector('[data-pending-block="true"]');
+                if (!(blockEl instanceof HTMLElement)) return;
+                const rect = blockEl.getBoundingClientRect();
+                const rawLeft =
+                    kind === 'math'
+                        ? rect.left
+                        : rect.left + Math.max(0, (rect.width - cardWidth) / 2);
+                const anchor = clampPopoverPosition(
+                    { top: rect.top, bottom: rect.bottom, left: rawLeft },
+                    cardWidth,
+                    cardHeight
+                );
+                setPendingPrompt((prev) => (prev ? { ...prev, anchor } : prev));
+            });
+        },
+        [findPendingBlockRange, t]
+    );
 
     const openScopedMention = useCallback(
         (ed: Editor, searchType: 'doc' | 'user') => {
@@ -1062,12 +1174,7 @@ const BlockEditor = ({
                           label: t('editor.blocks.subPage'),
                           keywords: 'page subpage doc document 페이지 하위 문서 생성',
                           icon: FilePlus2,
-                          run: (ed: Editor) => {
-                              closeInlinePrompts();
-                              capturePromptLocation(ed, 360, 84);
-                              setInlinePageTitle('');
-                              setInlinePageOpen(true);
-                          }
+                          run: (ed: Editor) => openPendingPrompt(ed, 'page')
                       }
                   ]
                 : []),
@@ -1143,22 +1250,7 @@ const BlockEditor = ({
                 label: t('editor.blocks.image'),
                 keywords: 'image photo upload 이미지 사진',
                 icon: ImageIcon,
-                run: (ed: Editor) => {
-                    closeInlinePrompts();
-                    promptInsertPosRef.current = ed.state.selection.from;
-                    filePickingRef.current = true;
-                    promptActiveRef.current = true;
-                    window.addEventListener(
-                        'focus',
-                        () => {
-                            window.setTimeout(() => {
-                                filePickingRef.current = false;
-                            }, 300);
-                        },
-                        { once: true }
-                    );
-                    fileInputRef.current?.click();
-                }
+                run: (ed: Editor) => openPendingPrompt(ed, 'image')
             },
             {
                 id: 'video',
@@ -1166,13 +1258,7 @@ const BlockEditor = ({
                 label: t('editor.blocks.video'),
                 keywords: 'video youtube vimeo mp4 동영상 영상 비디오',
                 icon: Film,
-                run: (ed: Editor) => {
-                    closeInlinePrompts();
-                    capturePromptLocation(ed, 380, 96);
-                    setInlineVideoUrl('');
-                    setInlineVideoError(false);
-                    setInlineVideoOpen(true);
-                }
+                run: (ed: Editor) => openPendingPrompt(ed, 'video')
             },
             // 인라인 및 링크
             {
@@ -1199,12 +1285,7 @@ const BlockEditor = ({
                           label: t('editor.blocks.issueEmbed'),
                           keywords: 'issue task ticket 이슈 생성 임베드',
                           icon: SquarePlus,
-                          run: (ed: Editor) => {
-                              closeInlinePrompts();
-                              capturePromptLocation(ed, 360, 84);
-                              setInlineIssueTitle('');
-                              setInlineIssueOpen(true);
-                          }
+                          run: (ed: Editor) => openPendingPrompt(ed, 'issue')
                       }
                   ]
                 : []),
@@ -1241,19 +1322,14 @@ const BlockEditor = ({
                 label: t('editor.blocks.inlineMath'),
                 keywords: 'math equation formula latex katex 수학 공식 수식',
                 icon: Sigma,
-                run: (ed: Editor) => {
-                    closeInlinePrompts();
-                    capturePromptLocation(ed, 360, 84);
-                    setInlineMathFormula('');
-                    setInlineMathOpen(true);
-                }
+                run: (ed: Editor) => openPendingPrompt(ed, 'math')
             }
         ],
         [
-            capturePromptLocation,
             closeInlinePrompts,
             enableIssueIntegration,
             onSubPageCreated,
+            openPendingPrompt,
             openScopedMention,
             t
         ]
@@ -1315,11 +1391,28 @@ const BlockEditor = ({
     );
 
     useEffect(() => {
-        if (!slash.open && !mention.open && !blockMenuOpen && !pastedLinkMenu.open) {
+        if (
+            !slash.open &&
+            !mention.open &&
+            !blockMenuOpen &&
+            !pastedLinkMenu.open &&
+            !pendingPrompt &&
+            !emojiPicker.open
+        ) {
             return;
         }
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.isComposing) {
+                return;
+            }
+            if (pendingPrompt && e.key === 'Escape') {
+                e.preventDefault();
+                cancelPendingPrompt();
+                return;
+            }
+            if (emojiPicker.open && e.key === 'Escape') {
+                e.preventDefault();
+                setEmojiPicker((prev) => ({ ...prev, open: false }));
                 return;
             }
             if (pastedLinkMenu.open && e.key === 'Escape') {
@@ -1374,11 +1467,14 @@ const BlockEditor = ({
         return () => window.removeEventListener('keydown', onKeyDown, true);
     }, [
         blockMenuOpen,
+        cancelPendingPrompt,
+        emojiPicker.open,
         filteredCommands.length,
         mention.open,
         mentionHits.length,
         mentionIdx,
         pastedLinkMenu.open,
+        pendingPrompt,
         runSlashCommand,
         selectMentionHit,
         slash.open,
@@ -1390,84 +1486,166 @@ const BlockEditor = ({
         return Math.max(1, Math.min(raw, ed.state.doc.content.size));
     }, []);
 
-    const handleCreateSubPage = async (e: FormEvent) => {
-        e.preventDefault();
-        if (!editor || !onSubPageCreated) {
+    const updatePendingMathPreview = useCallback(
+        (nextFormula: string) => {
+            setPendingPrompt((prev) => (prev ? { ...prev, value: nextFormula, error: null } : prev));
+            if (!editor) return;
+            const range = findPendingBlockRange(editor);
+            if (!range) return;
+            const node = editor.state.doc.nodeAt(range.pos);
+            if (!node) return;
+            const tr = editor.state.tr
+                .setNodeMarkup(range.pos, undefined, { ...node.attrs, preview: nextFormula })
+                .setMeta('addToHistory', false);
+            editor.view.dispatch(tr);
+        },
+        [editor, findPendingBlockRange]
+    );
+
+    const replacePendingWithNodes = useCallback(
+        (
+            ed: Editor,
+            inlineInsertPos: number | null,
+            buildReplacement: () => { inlineNodes?: Parameters<typeof ed.state.tr.insert>[1]; blockNodes?: Parameters<typeof ed.state.tr.replaceWith>[2] }
+        ) => {
+            const range = findPendingBlockRange(ed);
+            ed.setEditable(true);
+            const { inlineNodes, blockNodes } = buildReplacement();
+            const tr = ed.state.tr;
+            if (inlineInsertPos !== null && inlineNodes) {
+                if (range) {
+                    tr.delete(range.pos, range.end);
+                }
+                const safePos = Math.max(1, Math.min(inlineInsertPos, tr.doc.content.size));
+                tr.insert(safePos, inlineNodes);
+            } else if (range && blockNodes) {
+                tr.replaceWith(range.pos, range.end, blockNodes);
+            } else if (blockNodes) {
+                tr.insert(tr.doc.content.size, blockNodes);
+            }
+            ed.view.dispatch(tr);
+            ed.commands.focus();
+        },
+        [findPendingBlockRange]
+    );
+
+    const handleSubmitPendingPrompt = async (e?: FormEvent) => {
+        e?.preventDefault();
+        if (!editor || !pendingPrompt || pendingPrompt.submitting) return;
+
+        const { kind, value, inlineInsertPos } = pendingPrompt;
+        const trimmed = value.trim();
+
+        if (kind === 'math') {
+            if (!trimmed) {
+                cancelPendingPrompt();
+                return;
+            }
+            const schema = editor.state.schema;
+            const mathNode = schema.nodes.inlineMath!.create({ formula: trimmed });
+            const spaceNode = schema.text(' ');
+            replacePendingWithNodes(editor, inlineInsertPos, () => ({
+                inlineNodes: [mathNode, spaceNode],
+                blockNodes: [schema.nodes.paragraph!.create(null, [mathNode, spaceNode])]
+            }));
+            setPendingPrompt(null);
             return;
         }
-        const trimmed = inlinePageTitle.trim();
-        setCreatingPage(true);
-        try {
-            const created = await apiRequest<DocumentDetailDto>(`/api/v1/w/${workspaceId}/docs`, {
-                method: 'POST',
-                body: JSON.stringify({ parentId: docId, title: trimmed })
-            });
-            const targetPos = getSavedPromptPos(editor);
-            editor
-                .chain()
-                .focus(targetPos)
-                .insertEntityMention({
+
+        if (kind === 'video') {
+            const parsed = parseVideoSource(trimmed);
+            if (!parsed) {
+                setPendingPrompt((prev) =>
+                    prev ? { ...prev, error: t('editor.invalidVideoUrl') } : prev
+                );
+                return;
+            }
+            const schema = editor.state.schema;
+            replacePendingWithNodes(editor, null, () => ({
+                blockNodes: [
+                    schema.nodes.videoBlock!.create({ src: trimmed }),
+                    schema.nodes.paragraph!.create()
+                ]
+            }));
+            setPendingPrompt(null);
+            return;
+        }
+
+        if (kind === 'image') {
+            const parsed = parseExternalHttpUrl(trimmed);
+            if (!parsed) {
+                setPendingPrompt((prev) =>
+                    prev ? { ...prev, error: t('editor.invalidImageUrl') } : prev
+                );
+                return;
+            }
+            const schema = editor.state.schema;
+            replacePendingWithNodes(editor, null, () => ({
+                blockNodes: [
+                    schema.nodes.image!.create({ src: parsed.url, alt: parsed.label }),
+                    schema.nodes.paragraph!.create()
+                ]
+            }));
+            setPendingPrompt(null);
+            return;
+        }
+
+        if (kind === 'page') {
+            if (!onSubPageCreated) return;
+            setPendingPrompt((prev) => (prev ? { ...prev, submitting: true, error: null } : prev));
+            try {
+                const created = await apiRequest<DocumentDetailDto>(
+                    `/api/v1/w/${workspaceId}/docs`,
+                    {
+                        method: 'POST',
+                        body: JSON.stringify({ parentId: docId, title: trimmed })
+                    }
+                );
+                const schema = editor.state.schema;
+                const mentionNode = schema.nodes.entityMention!.create({
                     entityType: 'doc',
                     entityId: created.id,
                     label: created.title.trim() || t('docs.untitled')
-                })
-                .run();
-            onSubPageCreated(created);
-            promptInsertPosRef.current = null;
-            setInlinePageOpen(false);
-            setInlinePageTitle('');
-        } finally {
-            setCreatingPage(false);
-        }
-    };
-
-    const handleInsertVideo = (e: FormEvent) => {
-        e.preventDefault();
-        if (!editor) return;
-        const parsed = parseVideoSource(inlineVideoUrl);
-        if (!parsed) {
-            setInlineVideoError(true);
+                });
+                const spaceNode = schema.text(' ');
+                replacePendingWithNodes(editor, inlineInsertPos, () => ({
+                    inlineNodes: [mentionNode, spaceNode],
+                    blockNodes: [schema.nodes.paragraph!.create(null, [mentionNode, spaceNode])]
+                }));
+                onSubPageCreated(created);
+                setPendingPrompt(null);
+            } catch {
+                setPendingPrompt((prev) =>
+                    prev ? { ...prev, submitting: false, error: t('errors.ERR_INTERNAL') } : prev
+                );
+            }
             return;
         }
-        const targetPos = getSavedPromptPos(editor);
-        editor.chain().focus(targetPos).insertVideoBlock(inlineVideoUrl.trim()).run();
-        promptInsertPosRef.current = null;
-        setInlineVideoOpen(false);
-        setInlineVideoUrl('');
-        setInlineVideoError(false);
-    };
 
-    const handleInsertMath = (e: FormEvent) => {
-        e.preventDefault();
-        if (!editor) return;
-        const trimmed = inlineMathFormula.trim();
-        if (!trimmed) return;
-        const targetPos = getSavedPromptPos(editor);
-        editor.chain().focus(targetPos).insertInlineMath(trimmed).run();
-        promptInsertPosRef.current = null;
-        setInlineMathOpen(false);
-        setInlineMathFormula('');
-    };
-
-    const handleCreateInlineIssue = async (e: FormEvent) => {
-        e.preventDefault();
-        const trimmed = inlineIssueTitle.trim();
-        if (!trimmed || !editor) {
-            return;
-        }
-        setCreatingIssue(true);
-        try {
-            const created = await apiRequest<IssueSummaryDto>(`/api/v1/w/${workspaceId}/issues`, {
-                method: 'POST',
-                body: JSON.stringify({ title: trimmed })
-            });
-            const targetPos = getSavedPromptPos(editor);
-            editor.chain().focus(targetPos).insertIssueEmbed(created.id).run();
-            promptInsertPosRef.current = null;
-            setInlineIssueOpen(false);
-            setInlineIssueTitle('');
-        } finally {
-            setCreatingIssue(false);
+        if (kind === 'issue') {
+            if (!trimmed) return;
+            setPendingPrompt((prev) => (prev ? { ...prev, submitting: true, error: null } : prev));
+            try {
+                const created = await apiRequest<IssueSummaryDto>(
+                    `/api/v1/w/${workspaceId}/issues`,
+                    {
+                        method: 'POST',
+                        body: JSON.stringify({ title: trimmed })
+                    }
+                );
+                const schema = editor.state.schema;
+                replacePendingWithNodes(editor, null, () => ({
+                    blockNodes: [
+                        schema.nodes.issueEmbed!.create({ issueId: created.id }),
+                        schema.nodes.paragraph!.create()
+                    ]
+                }));
+                setPendingPrompt(null);
+            } catch {
+                setPendingPrompt((prev) =>
+                    prev ? { ...prev, submitting: false, error: t('errors.ERR_INTERNAL') } : prev
+                );
+            }
         }
     };
 
@@ -1589,27 +1767,41 @@ const BlockEditor = ({
         if (!file || !editor) {
             return;
         }
+        setPendingPrompt((prev) => (prev ? { ...prev, submitting: true, error: null } : prev));
         const url = await uploadImageFile(file);
-        if (url) {
-            const { state } = editor;
-            const targetPos = getSavedPromptPos(editor);
-            const resolved = state.doc.resolve(targetPos);
-            const imgNode = state.schema.nodes.image!.create({ src: url, alt: file.name });
-            const paraNode = state.schema.nodes.paragraph!.create();
-            const isEmptyBlock =
-                resolved.depth === 1 &&
-                resolved.parent.type.name === 'paragraph' &&
-                resolved.parent.content.size === 0;
-            const tr = isEmptyBlock
-                ? state.tr.replaceWith(resolved.before(1), resolved.after(1), [imgNode, paraNode])
-                : state.tr.insert(
-                      resolved.depth >= 1 ? resolved.after(1) : state.doc.content.size,
-                      [imgNode, paraNode]
-                  );
-            editor.view.dispatch(tr);
-            editor.commands.focus();
-            promptInsertPosRef.current = null;
+        if (!url) {
+            setPendingPrompt((prev) => (prev ? { ...prev, submitting: false } : prev));
+            return;
         }
+        const schema = editor.state.schema;
+        if (pendingPrompt?.kind === 'image') {
+            replacePendingWithNodes(editor, null, () => ({
+                blockNodes: [
+                    schema.nodes.image!.create({ src: url, alt: file.name }),
+                    schema.nodes.paragraph!.create()
+                ]
+            }));
+            setPendingPrompt(null);
+            return;
+        }
+        const { state } = editor;
+        const targetPos = getSavedPromptPos(editor);
+        const resolved = state.doc.resolve(targetPos);
+        const imgNode = schema.nodes.image!.create({ src: url, alt: file.name });
+        const paraNode = schema.nodes.paragraph!.create();
+        const isEmptyBlock =
+            resolved.depth === 1 &&
+            resolved.parent.type.name === 'paragraph' &&
+            resolved.parent.content.size === 0;
+        const tr = isEmptyBlock
+            ? state.tr.replaceWith(resolved.before(1), resolved.after(1), [imgNode, paraNode])
+            : state.tr.insert(
+                  resolved.depth >= 1 ? resolved.after(1) : state.doc.content.size,
+                  [imgNode, paraNode]
+              );
+        editor.view.dispatch(tr);
+        editor.commands.focus();
+        promptInsertPosRef.current = null;
     };
 
     return (
@@ -1690,7 +1882,7 @@ const BlockEditor = ({
             ) : null}
 
             {/* 좌측 거터 (+ 블록 삽입 · ⋮⋮ 드래그/메뉴 핸들) — 좌측 여백까지 containerRef 내부로 포함해 호버·드래그 반응 */}
-            {gutter.visible ? (
+            {gutter.visible && !pendingPrompt ? (
                 <div
                     style={{ top: gutter.top }}
                     className="absolute left-7 z-20 flex items-center gap-0.5 select-none"
@@ -1821,211 +2013,262 @@ const BlockEditor = ({
                 </div>
             ) : null}
 
-            {inlinePageOpen ? (
-                <form
-                    onSubmit={handleCreateSubPage}
-                    style={{ top: promptAnchor.top, left: promptAnchor.left }}
-                    className="fixed z-50 flex w-[360px] max-w-[calc(100vw-24px)] items-center gap-2 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5 shadow-lg"
-                >
-                    <FilePlus2 size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent)]" />
-                    <input
-                        autoFocus
-                        type="text"
-                        value={inlinePageTitle}
-                        onChange={(e) => setInlinePageTitle(e.target.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Escape') {
-                                setInlinePageOpen(false);
-                                editor?.commands.focus();
-                            }
+            {/* 임시 플레이스홀더 블록 입력 팝오버 — 열려 있는 동안 백드롭이 에디터 조작·스크롤을 차단 */}
+            {pendingPrompt ? (
+                <>
+                    <div
+                        className="fixed inset-0 z-40"
+                        onMouseDown={(e) => {
+                            e.preventDefault();
+                            cancelPendingPrompt();
                         }}
-                        placeholder={t('editor.createPagePrompt')}
-                        className="h-8 flex-1 bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                        onWheel={(e) => e.preventDefault()}
                     />
-                    <button
-                        type="submit"
-                        disabled={creatingPage}
-                        className="h-7 cursor-pointer rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-fg)]"
-                    >
-                        {t('common.create')}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setInlinePageOpen(false);
-                            editor?.commands.focus();
-                        }}
-                        className="h-7 cursor-pointer rounded-[6px] px-2 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    >
-                        {t('common.cancel')}
-                    </button>
-                </form>
-            ) : null}
+                    {pendingPrompt.kind === 'math' ? (
+                        <form
+                            onSubmit={(e) => void handleSubmitPendingPrompt(e)}
+                            style={{
+                                top: pendingPrompt.anchor.top,
+                                left: pendingPrompt.anchor.left
+                            }}
+                            className="fixed z-50 flex w-[460px] max-w-[calc(100vw-24px)] items-start gap-2.5 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 shadow-xl"
+                        >
+                            <textarea
+                                autoFocus
+                                rows={3}
+                                value={pendingPrompt.value}
+                                onChange={(e) => updatePendingMathPreview(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (
+                                        e.key === 'Enter' &&
+                                        !e.shiftKey &&
+                                        !e.nativeEvent.isComposing
+                                    ) {
+                                        e.preventDefault();
+                                        void handleSubmitPendingPrompt();
+                                    } else if (e.key === 'Escape') {
+                                        e.preventDefault();
+                                        cancelPendingPrompt();
+                                    }
+                                }}
+                                placeholder={t('editor.mathFormulaPrompt')}
+                                className="font-mono-tabular min-h-[72px] flex-1 resize-none bg-transparent text-[13px] leading-[1.6] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                            />
+                            <button
+                                type="submit"
+                                className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] bg-[var(--accent)] px-3 text-[12px] font-medium text-white hover:opacity-90"
+                            >
+                                <span>{t('editor.done')}</span>
+                                <CornerDownLeft size={12} strokeWidth={2} />
+                            </button>
+                        </form>
+                    ) : pendingPrompt.kind === 'image' ? (
+                        <div
+                            style={{
+                                top: pendingPrompt.anchor.top,
+                                left: pendingPrompt.anchor.left
+                            }}
+                            className="fixed z-50 w-[340px] max-w-[calc(100vw-24px)] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xl"
+                        >
+                            <div className="flex items-center gap-4 border-b border-[var(--border-hairline)] px-4 pt-2.5">
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        setPendingPrompt((prev) =>
+                                            prev
+                                                ? { ...prev, imageTab: 'upload', error: null }
+                                                : prev
+                                        )
+                                    }
+                                    className={`cursor-pointer border-b-2 pb-2 text-[12px] font-medium ${
+                                        pendingPrompt.imageTab === 'upload'
+                                            ? 'border-[var(--text-primary)] text-[var(--text-primary)]'
+                                            : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                                    }`}
+                                >
+                                    {t('editor.tabUpload')}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        setPendingPrompt((prev) =>
+                                            prev ? { ...prev, imageTab: 'link', error: null } : prev
+                                        )
+                                    }
+                                    className={`cursor-pointer border-b-2 pb-2 text-[12px] font-medium ${
+                                        pendingPrompt.imageTab === 'link'
+                                            ? 'border-[var(--text-primary)] text-[var(--text-primary)]'
+                                            : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                                    }`}
+                                >
+                                    {t('editor.tabLink')}
+                                </button>
+                            </div>
 
-            {inlineVideoOpen ? (
-                <form
-                    onSubmit={handleInsertVideo}
-                    style={{ top: promptAnchor.top, left: promptAnchor.left }}
-                    className="fixed z-50 flex w-[380px] max-w-[calc(100vw-24px)] flex-wrap items-center gap-2 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5 shadow-lg"
-                >
-                    <Film size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent)]" />
-                    <input
-                        autoFocus
-                        type="url"
-                        value={inlineVideoUrl}
-                        onChange={(e) => {
-                            setInlineVideoUrl(e.target.value);
-                            setInlineVideoError(false);
-                        }}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Escape') {
-                                setInlineVideoOpen(false);
-                                editor?.commands.focus();
-                            }
-                        }}
-                        placeholder={t('editor.videoUrlPrompt')}
-                        className="h-8 min-w-[180px] flex-1 bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                    />
-                    <button
-                        type="submit"
-                        className="h-7 cursor-pointer rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-fg)]"
-                    >
-                        {t('editor.insert')}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setInlineVideoOpen(false);
-                            editor?.commands.focus();
-                        }}
-                        className="h-7 cursor-pointer rounded-[6px] px-2 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    >
-                        {t('common.cancel')}
-                    </button>
-                    {inlineVideoError ? (
-                        <span className="w-full text-[11px] text-[var(--negative)]">
-                            {t('editor.invalidVideoUrl')}
-                        </span>
-                    ) : null}
-                </form>
-            ) : null}
-
-            {inlineMathOpen ? (
-                <form
-                    onSubmit={handleInsertMath}
-                    style={{ top: promptAnchor.top, left: promptAnchor.left }}
-                    className="fixed z-50 flex w-[360px] max-w-[calc(100vw-24px)] items-center gap-2 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5 shadow-lg"
-                >
-                    <Sigma size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent)]" />
-                    <input
-                        autoFocus
-                        type="text"
-                        value={inlineMathFormula}
-                        onChange={(e) => setInlineMathFormula(e.target.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Escape') {
-                                setInlineMathOpen(false);
-                                editor?.commands.focus();
-                            }
-                        }}
-                        placeholder={t('editor.mathFormulaPrompt')}
-                        className="font-mono-tabular h-8 flex-1 bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                    />
-                    <button
-                        type="submit"
-                        className="h-7 cursor-pointer rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-fg)]"
-                    >
-                        {t('editor.insert')}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setInlineMathOpen(false);
-                            editor?.commands.focus();
-                        }}
-                        className="h-7 cursor-pointer rounded-[6px] px-2 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    >
-                        {t('common.cancel')}
-                    </button>
-                </form>
-            ) : null}
-
-            {inlineIssueOpen ? (
-                <form
-                    onSubmit={handleCreateInlineIssue}
-                    style={{ top: promptAnchor.top, left: promptAnchor.left }}
-                    className="fixed z-50 flex w-[360px] max-w-[calc(100vw-24px)] items-center gap-2 rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5 shadow-lg"
-                >
-                    <SquarePlus size={16} strokeWidth={1.5} className="shrink-0 text-[var(--accent)]" />
-                    <input
-                        autoFocus
-                        type="text"
-                        value={inlineIssueTitle}
-                        onChange={(e) => setInlineIssueTitle(e.target.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Escape') {
-                                setInlineIssueOpen(false);
-                                editor?.commands.focus();
-                            }
-                        }}
-                        placeholder={t('editor.createIssuePrompt')}
-                        className="h-8 flex-1 bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                    />
-                    <button
-                        type="submit"
-                        disabled={creatingIssue}
-                        className="h-7 cursor-pointer rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-fg)]"
-                    >
-                        {t('common.create')}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setInlineIssueOpen(false);
-                            editor?.commands.focus();
-                        }}
-                        className="h-7 cursor-pointer rounded-[6px] px-2 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    >
-                        {t('common.cancel')}
-                    </button>
-                </form>
+                            {pendingPrompt.imageTab === 'upload' ? (
+                                <div className="p-4">
+                                    <button
+                                        type="button"
+                                        disabled={pendingPrompt.submitting}
+                                        onClick={() => {
+                                            filePickingRef.current = true;
+                                            fileInputRef.current?.click();
+                                        }}
+                                        className="flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-[8px] bg-[var(--accent)] text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+                                    >
+                                        <Upload size={14} strokeWidth={1.75} />
+                                        <span>{t('editor.chooseImageFile')}</span>
+                                    </button>
+                                    <p className="mt-2.5 text-center text-[11px] text-[var(--text-muted)]">
+                                        {t('editor.imageUploadHint').replace(
+                                            '{maxMb}',
+                                            String(maxUploadMb)
+                                        )}
+                                    </p>
+                                </div>
+                            ) : (
+                                <form
+                                    onSubmit={(e) => void handleSubmitPendingPrompt(e)}
+                                    className="p-4"
+                                >
+                                    <input
+                                        autoFocus
+                                        type="url"
+                                        value={pendingPrompt.value}
+                                        onChange={(e) =>
+                                            setPendingPrompt((prev) =>
+                                                prev
+                                                    ? { ...prev, value: e.target.value, error: null }
+                                                    : prev
+                                            )
+                                        }
+                                        placeholder={t('editor.imageUrlPrompt')}
+                                        className="h-9 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                                    />
+                                    {pendingPrompt.error ? (
+                                        <p className="mt-1.5 text-[11px] text-[var(--negative)]">
+                                            {pendingPrompt.error}
+                                        </p>
+                                    ) : null}
+                                    <button
+                                        type="submit"
+                                        className="mt-2.5 h-9 w-full cursor-pointer rounded-[8px] bg-[var(--accent)] text-[13px] font-medium text-white hover:opacity-90"
+                                    >
+                                        {t('editor.embedImageBtn')}
+                                    </button>
+                                </form>
+                            )}
+                        </div>
+                    ) : (
+                        <form
+                            onSubmit={(e) => void handleSubmitPendingPrompt(e)}
+                            style={{
+                                top: pendingPrompt.anchor.top,
+                                left: pendingPrompt.anchor.left
+                            }}
+                            className="fixed z-50 w-[340px] max-w-[calc(100vw-24px)] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 shadow-xl"
+                        >
+                            <input
+                                autoFocus
+                                type={pendingPrompt.kind === 'video' ? 'url' : 'text'}
+                                value={pendingPrompt.value}
+                                onChange={(e) =>
+                                    setPendingPrompt((prev) =>
+                                        prev
+                                            ? { ...prev, value: e.target.value, error: null }
+                                            : prev
+                                    )
+                                }
+                                placeholder={
+                                    pendingPrompt.kind === 'video'
+                                        ? t('editor.videoUrlPrompt')
+                                        : pendingPrompt.kind === 'page'
+                                          ? t('editor.createPagePrompt')
+                                          : t('editor.createIssuePrompt')
+                                }
+                                className="h-9 w-full rounded-[7px] border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                            />
+                            {pendingPrompt.error ? (
+                                <p className="mt-1.5 text-[11px] text-[var(--negative)]">
+                                    {pendingPrompt.error}
+                                </p>
+                            ) : null}
+                            <button
+                                type="submit"
+                                disabled={pendingPrompt.submitting}
+                                className="mt-2.5 h-9 w-full cursor-pointer rounded-[8px] bg-[var(--accent)] text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+                            >
+                                {pendingPrompt.kind === 'video'
+                                    ? t('editor.embedVideoBtn')
+                                    : pendingPrompt.kind === 'page'
+                                      ? t('editor.createPageBtn')
+                                      : t('editor.createIssueBtn')}
+                            </button>
+                            {pendingPrompt.kind === 'video' ? (
+                                <p className="mt-2 text-center text-[11px] text-[var(--text-muted)]">
+                                    {t('editor.videoEmbedHint')}
+                                </p>
+                            ) : null}
+                        </form>
+                    )}
+                </>
             ) : null}
 
             {pastedLinkMenu.open ? (
-                <div
-                    style={{ top: pastedLinkMenu.top, left: pastedLinkMenu.left }}
-                    onMouseDown={(e) => e.preventDefault()}
-                    role="menu"
-                    className="fixed z-50 w-[224px] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1.5 shadow-lg"
-                >
-                    <div className="px-2 py-1 text-[10px] font-medium text-[var(--text-muted)]">
-                        {t('editor.linkPasteTitle')}
+                <>
+                    <div
+                        className="fixed inset-0 z-40"
+                        onMouseDown={() =>
+                            setPastedLinkMenu((prev) => ({ ...prev, open: false }))
+                        }
+                    />
+                    <div
+                        style={{ top: pastedLinkMenu.top, left: pastedLinkMenu.left }}
+                        onMouseDown={(e) => e.preventDefault()}
+                        role="menu"
+                        className="fixed z-50 w-[224px] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1.5 shadow-lg"
+                    >
+                        <div className="px-2 py-1 text-[10px] font-medium text-[var(--text-muted)]">
+                            {t('editor.linkPasteTitle')}
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => handleConvertPastedLink('url')}
+                            className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                        >
+                            <ExternalLink
+                                size={14}
+                                strokeWidth={1.5}
+                                className="text-[var(--text-muted)]"
+                            />
+                            <span>{t('editor.linkAsUrl')}</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleConvertPastedLink('embed')}
+                            className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                        >
+                            <Bookmark
+                                size={14}
+                                strokeWidth={1.5}
+                                className="text-[var(--text-muted)]"
+                            />
+                            <span>{t('editor.linkAsEmbed')}</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleConvertPastedLink('mention')}
+                            className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                        >
+                            <AtSign
+                                size={14}
+                                strokeWidth={1.5}
+                                className="text-[var(--text-muted)]"
+                            />
+                            <span>{t('editor.linkAsMention')}</span>
+                        </button>
                     </div>
-                    <button
-                        type="button"
-                        onClick={() => handleConvertPastedLink('url')}
-                        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                    >
-                        <ExternalLink size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
-                        <span>{t('editor.linkAsUrl')}</span>
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => handleConvertPastedLink('embed')}
-                        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                    >
-                        <Bookmark size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
-                        <span>{t('editor.linkAsEmbed')}</span>
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => handleConvertPastedLink('mention')}
-                        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                    >
-                        <AtSign size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
-                        <span>{t('editor.linkAsMention')}</span>
-                    </button>
-                </div>
+                </>
             ) : null}
 
             <EditorContent editor={editor} />
@@ -2101,11 +2344,16 @@ const BlockEditor = ({
             ) : null}
 
             {emojiPicker.open ? (
-                <div
-                    style={{ top: emojiPicker.top, left: emojiPicker.left }}
-                    onMouseDown={(e) => e.preventDefault()}
-                    className="fixed z-50 w-[264px] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2"
-                >
+                <>
+                    <div
+                        className="fixed inset-0 z-40"
+                        onMouseDown={() => setEmojiPicker((p) => ({ ...p, open: false }))}
+                    />
+                    <div
+                        style={{ top: emojiPicker.top, left: emojiPicker.left }}
+                        onMouseDown={(e) => e.preventDefault()}
+                        className="fixed z-50 w-[264px] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2 shadow-lg"
+                    >
                     <div className="mb-1.5 flex items-center justify-between px-1 text-[11px] font-medium text-[var(--text-muted)]">
                         <span>{t('editor.blocks.emoji')}</span>
                         <button
@@ -2136,6 +2384,7 @@ const BlockEditor = ({
                         ))}
                     </div>
                 </div>
+                </>
             ) : null}
 
             {mention.open ? (
