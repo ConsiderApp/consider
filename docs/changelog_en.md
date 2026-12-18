@@ -1,0 +1,43 @@
+[한국어](../CHANGELOG.md) | **English**
+
+# Changelog
+
+All notable changes, new features, bug fixes, and security updates for Consider are documented in this file.
+
+---
+
+## [0.1.0] - 2026-12-18
+
+Initial public release of **Consider** — an open-source, self-hosted unified **block-based document editor + issue tracker** built to run smoothly on low-spec servers (`1 vCPU / 1 GB RAM`, `linux/amd64`, `linux/arm64`, and Windows Docker Desktop).
+
+### New
+- **Block-Based Document Editor & Rich Blocks**:
+  - 20+ blocks: headings (`H1`–`H4`), syntax-highlighted code blocks (Java, Python, Bash, etc.), inline `KaTeX` math equations (live preview & click-to-edit), Notion-style inline toggles, callouts (info/warn/danger), tables, video embeds (YouTube/Vimeo/MP4), Notion-style URL paste menu (Keep URL / Embed / Mention), standalone image blocks, inline dates, and emojis.
+  - Categorized `/` slash menu, Notion-style temporary placeholder blocks with anchored popovers (background interaction lock), left-gutter block drag-and-drop with edge auto-scroll, Korean IME composition guard, and click-below-editor bottom-line creation.
+  - Category-grouped document tree (duplicate, rename, trash, open in new tab/window) and top navigator bar (back/forward history + breadcrumbs).
+- **Auto-Save & Version History**:
+  - 1-second debounced sequential auto-save queue (offline draft retention, exponential backoff retry, and Optimistic Locking `409` conflict protection).
+  - Immutable append-only `document_versions` history, snapshot preview, line-by-line Diff comparison, and one-click restore.
+- **Real-Time Collaboration & Messaging**:
+  - SSE-based live document sync, collaborator mouse pointer and typing caret indicators.
+  - Instant Inbox notifications for `@member` mentions with single and bulk notification deletion.
+  - Workspace team channel and 1:1 direct messages with per-thread unread badges.
+- **Native Document–Issue Linking & Issue Tracker**:
+  - Inline `/issue` live embed cards, convert text selection to issue, `#KEY` and `@doc` mentions, and bidirectional backlinks.
+  - List and Kanban board views, single-level sub-issues, cycles with progress tracking, labels, activity timeline, comments, and `pg_trgm` unified search.
+- **Self-Hosted Setup, Operations & Admin Controls**:
+  - First-boot `/setup` wizard, direct admin member creation, single-use invite links, and UI/CLI password reset.
+  - Admin-only **max upload size setting (`2–100 MB`)**, **workspace data reset**, and **full factory reset**.
+  - Versioned `schema_migrations` auto-runner, GitHub release update notifier banner, GFM Markdown export/import, orphan attachment GC, and backup/restore scripts (`scripts/backup.sh`, `scripts/restore.sh`).
+
+### Fixed
+- Fixed `ByteString > 255` server crash on non-ASCII (e.g. Korean) filenames in `Content-Disposition` headers using RFC 5987 UTF-8 encoding.
+- Fixed cursor jumping to the previous block when inserting `/page`, `/math`, `/video`, or `/image` via `onBlur`, and fixed scroll jumping to the bottom on block drag-and-drop.
+- Fixed `BlockEditor` infinite re-render loop, `postgres.js` `ReservedSql` transaction migration failure, and SSE reconnect loop on route transitions.
+
+### Security
+- Prevented privilege escalation where regular `member` accounts could create a workspace to gain `owner` access to factory reset or global settings.
+- Enforced cross-workspace IDOR isolation across issue `assigneeId`/`cycleId`, backlinks, notifications, and document `presence`/`live` endpoints.
+- Hardened rate limiting to ignore spoofed `X-Forwarded-For` headers unless `TRUST_PROXY=true`, added per-email throttling, and eliminated login email enumeration timing differences.
+- Blocked `javascript:` / `data:` URL schemes in Markdown import and editor nodes, restricted `KaTeX` macro expansion, added strict `Content-Security-Policy` headers, and enforced 2 MB JSON + streaming upload `bodyLimit` guards.
+- Patched production dependencies (`@hono/node-server`, `zod` v4) to achieve 0 known advisories in `pnpm audit --prod`.

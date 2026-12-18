@@ -137,7 +137,7 @@ pnpm run build        # 프로덕션 빌드 (shared -> web -> server)
 - **Backend (`apps/server`)**: Node.js 26, Hono, Drizzle ORM, PostgreSQL 16 (`pg_trgm` 검색, `crypto.scrypt` 인증)
 - **Shared (`packages/shared`)**: Zod 계약 스키마, 에러 코드, DTO 타입, ProseMirror/Markdown 유틸리티
 
-DB 스키마, API 계약, 보안 규칙 및 로드맵은 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)를 참고하세요.
+DB 스키마, API 계약, 보안 규칙 및 로드맵은 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)를, 버전별 패치 노트는 [CHANGELOG.md](CHANGELOG.md)([English](docs/changelog_en.md))를 참고하세요.
 
 ## 기여 및 보안
 
