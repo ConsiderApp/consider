@@ -94,6 +94,7 @@ const SettingsPage = ({
     const [copiedUrl, setCopiedUrl] = useState(false);
     const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
     const [copiedUpdateCmd, setCopiedUpdateCmd] = useState(false);
+    const [versionError, setVersionError] = useState<string | null>(null);
     const [resetNotice, setResetNotice] = useState<string | null>(null);
 
     // Admin reset forms
@@ -142,9 +143,15 @@ const SettingsPage = ({
     const checkUpdatesMutation = useMutation({
         mutationFn: () =>
             apiRequest<SystemVersionDto>('/api/v1/setup/version/check', { method: 'POST' }),
+        onMutate: () => {
+            setVersionError(null);
+        },
         onSuccess: (data) => {
             queryClient.setQueryData(['system-version'], data);
             void queryClient.invalidateQueries({ queryKey: ['auth-me'] });
+        },
+        onError: (err) => {
+            setVersionError(err instanceof ApiClientError ? err.code : 'ERR_INTERNAL');
         }
     });
 
@@ -221,7 +228,7 @@ const SettingsPage = ({
             return;
         }
         setInviteError(null);
-        const trimmedCode = inviteCustomCode.trim();
+        const trimmedCode = inviteCustomCode.trim().toLowerCase();
         if (trimmedCode && !CUSTOM_INVITE_CODE_RE.test(trimmedCode)) {
             setInviteError(t('settings.inviteCustomCodeInvalid'));
             return;
@@ -695,7 +702,7 @@ const SettingsPage = ({
                                                 className={inputClass}
                                             />
                                             <span className="font-mono-tabular truncate text-[11px] text-[var(--text-muted)]">
-                                                {`${window.location.origin}/invite/${inviteCustomCode.trim() || '...'}`}
+                                                {`${window.location.origin}/invite/${inviteCustomCode.trim().toLowerCase() || '...'}`}
                                             </span>
                                         </div>
 
@@ -1058,7 +1065,32 @@ const SettingsPage = ({
                             </button>
                         </div>
 
-                        {systemVersionQuery.data ? (
+                        {versionError ? (
+                            <p className="mt-3 text-[12px] text-[var(--negative)]">
+                                {t(`errors.${versionError}`)}
+                            </p>
+                        ) : null}
+
+                        {systemVersionQuery.isError ? (
+                            <div className="mt-3 flex items-center justify-between gap-3 rounded-[8px] border border-[var(--negative)]/35 bg-[var(--negative)]/5 px-3 py-2 text-[12px] text-[var(--negative)]">
+                                <span>
+                                    {t(
+                                        `errors.${
+                                            systemVersionQuery.error instanceof ApiClientError
+                                                ? systemVersionQuery.error.code
+                                                : 'ERR_INTERNAL'
+                                        }`
+                                    )}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => void systemVersionQuery.refetch()}
+                                    className="cursor-pointer font-medium underline"
+                                >
+                                    {t('common.retry')}
+                                </button>
+                            </div>
+                        ) : systemVersionQuery.data ? (
                             <div className="mt-4 flex flex-col gap-4">
                                 <div className="flex flex-wrap items-center gap-2.5">
                                     <span className="text-[12px] text-[var(--text-secondary)]">

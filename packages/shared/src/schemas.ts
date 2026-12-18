@@ -53,7 +53,8 @@ export const createAuthTokenSchema = z.object({
     customCode: z
         .string()
         .trim()
-        .regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{2,39}$/)
+        .toLowerCase()
+        .regex(/^[a-z0-9][a-z0-9_-]{2,39}$/)
         .optional(),
     maxUses: z.number().int().min(1).max(1000).nullable().optional()
 });

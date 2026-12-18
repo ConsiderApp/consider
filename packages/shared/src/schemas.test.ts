@@ -128,7 +128,7 @@ describe('shared schemas & helpers', () => {
             workspaceId: '11111111-2222-4333-8444-555555555555',
             role: 'admin',
             expiresInHours: 24 * 90,
-            customCode: '  team-2026  ',
+            customCode: '  Team-2026  ',
             maxUses: null
         });
         expect(parsed.customCode).toBe('team-2026');
