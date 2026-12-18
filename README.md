@@ -19,12 +19,13 @@ Notion과 Linear를 무료로 대체할 수 있도록 블록 기반 문서 편�
 
 ## 주요 기능
 
-- **블록 기반 문서 편집**: 12종 핵심 블록, `/` 슬래시 명령어, Markdown 단축 문법, 이미지 붙여넣기·드래그 업로드, 좌측 블록 핸들 드래그 이동, 한글 IME 안전 처리, 계층 카테고리 트리 및 상단 네비게이터 바를 제공합니다.
+- **블록 기반 문서 편집**: 20여 종 블록(제목 H1~H4, 문법 강조 코드 블록, KaTeX 수식, 인라인 토글, 콜아웃, 표, 동영상, URL 임베드/멘션, 이미지 독립 블록), `/` 카테고리 슬래시 메뉴, 노션 스타일 입력 팝오버, 좌측 블록 핸들 드래그 이동(자동 스크롤), 한글 IME 안전 처리, 계층 카테고리 트리 및 상단 네비게이터 바를 제공합니다.
+- **자동 저장 및 버전 기록**: 1초 디바운스 순차 자동 저장(오프라인 재시도·낙관적 잠금 충돌 방지), 불변(append-only) 버전 히스토리, 버전 미리보기·라인 Diff 비교·원클릭 복원을 지원합니다.
+- **실시간 협업 및 팀 메시지**: SSE 기반 문서 라이브 동기화, 협업자 마우스 포인터·타이핑 커서 표시, `@멤버` 멘션 즉시 수신함(Inbox) 알림, 워크스페이스 전체 채팅 및 1:1 DM을 지원합니다.
 - **문서–이슈 네이티브 연동**: 문서 안에서 `/issue`로 실시간 이슈 카드를 생성·임베드하고, 선택한 텍스트를 이슈로 전환하거나 `#KEY`·`@문서` 멘션 및 양방향 역링크(Backlinks)를 확인할 수 있습니다.
-- **키보드 중심 이슈 트래커**: 리스트/칸반 보드 뷰, 1단계 서브 이슈, 사이클(진행률), 라벨, 활동 타임라인·댓글, 통합 검색, 폴링 기반 수신함(Inbox)을 지원합니다.
-- **셀프 호스팅 인증**: 최초 실행 시 `/setup` 마법사로 워크스페이스와 관리자 계정을 생성하며, 관리자 직접 계정 생성·1회용 초대 링크·UI/CLI 비밀번호 재설정을 지원합니다.
-- **초경량 리소스**: React SPA + Hono(Node.js 26) 단일 앱 컨테이너와 튜닝된 PostgreSQL 16 Alpine만 사용합니다(유휴 메모리 합계 약 75 MiB).
-- **데이터 이식성**: GFM Markdown 내보내기·가져오기, 휴지통 복원, 미사용 첨부파일 자동 정리(GC).
+- **키보드 중심 이슈 트래커**: 리스트/칸반 보드 뷰, 1단계 서브 이슈, 사이클(진행률), 라벨, 활동 타임라인·댓글, 통합 검색을 지원합니다.
+- **셀프 호스팅 인증 및 관리**: 최초 실행 시 `/setup` 마법사로 워크스페이스와 관리자 계정을 생성하며, 관리자 직접 계정 생성·1회용 초대 링크·UI/CLI 비밀번호 재설정·최대 업로드 크기 설정·워크스페이스/완전 초기화를 지원합니다.
+- **초경량 리소스 & 데이터 이식성**: React SPA + Hono(Node.js 26) 단일 앱 컨테이너와 튜닝된 PostgreSQL 16 Alpine만 사용하며(유휴 메모리 합계 약 75 MiB), GFM Markdown 내보내기·가져오기, 휴지통 복원, 고아 첨부파일 자동 정리(GC)를 제공합니다.
 
 ## 빠른 시작 (Docker Compose)
 
@@ -38,7 +39,7 @@ cp .env.example .env
 # .env 파일에서 POSTGRES_PASSWORD와 SESSION_SECRET에 강력한 값을 설정하세요.
 # (예: openssl rand -hex 32)
 
-docker compose -f docker/docker-compose.yml up -d
+docker compose --env-file .env -f docker/docker-compose.yml up -d
 ```
 
 브라우저에서 `http://localhost:3000`으로 접속하세요. 첫 실행 시 자동으로 `/setup`으로 이동해 인스턴스·워크스페이스·관리자 계정 초기 설정을 진행할 수 있습니다.
@@ -50,7 +51,7 @@ docker compose -f docker/docker-compose.yml up -d
   APP_PORT=3999
   APP_URL=http://192.168.0.10:3999
   ```
-- **개인 도메인 + 자동 HTTPS**: 루트 도메인 또는 서브도메인(`https://consider.example.com`)을 지원합니다(서브패스 `/consider` 호스팅 미지원). `.env`에 `APP_URL=https://consider.example.com`을 설정하면 세션 쿠키의 `Secure` 플래그와 HSTS 헤더가 자동 활성화됩니다.
+- **개인 도메인 + 자동 HTTPS**: 루트 도메인 또는 서브도메인(`https://consider.example.com`)을 지원합니다(서브패스 `/consider` 호스팅 미지원). `.env`에 `APP_URL=https://consider.example.com`과 `TRUST_PROXY=true`를 설정하면 세션 쿠키의 `Secure` 플래그·HSTS 헤더 및 실제 클라이언트 IP 기반 Rate Limit이 자동 활성화됩니다.
 
 Caddy 예시 (Let's Encrypt 인증서 자동 발급·갱신):
 
@@ -73,8 +74,8 @@ DB(`pg_data`)와 업로드 파일(`uploads_data`)은 Docker 볼륨에 분리되�
 sh scripts/backup.sh
 
 # 2. 최신 이미지 받기 및 앱 컨테이너 교체 (데이터 유지)
-docker compose -f docker/docker-compose.yml pull
-docker compose -f docker/docker-compose.yml up -d
+docker compose --env-file .env -f docker/docker-compose.yml pull
+docker compose --env-file .env -f docker/docker-compose.yml up -d
 ```
 
 - **특정 버전 고정 운영**: `.env`에 `CONSIDER_IMAGE=ghcr.io/considerapp/consider:0.1.0`처럼 태그를 지정하고 올릴 때만 버전을 변경하세요.
@@ -95,7 +96,7 @@ sh scripts/restore.sh backups/consider-backup-YYYYMMDD-HHMMSS.tar.gz
 관리자 비밀번호를 분실한 경우:
 
 ```bash
-docker compose -f docker/docker-compose.yml exec app \
+docker compose --env-file .env -f docker/docker-compose.yml exec app \
     node dist/cli/reset-password.js admin@example.com
 ```
 

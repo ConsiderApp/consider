@@ -19,12 +19,13 @@ Consider runs on just two containers (app server + PostgreSQL) and is tuned for 
 
 ## Features
 
-- **Block-Based Document Editor**: 12 core blocks, `/` slash commands (including `/page` and `/issue`), Markdown shortcuts, image paste/drop uploads, left-gutter block drag-and-drop, Korean IME safety, category-grouped tree, and top document navigator bar.
+- **Block-Based Document Editor**: 20+ blocks (H1–H4, syntax-highlighted code blocks, KaTeX math, inline toggles, callouts, tables, video, URL embed/mention, standalone image blocks), categorized `/` slash menu, Notion-style inline popovers, left-gutter drag-and-drop with edge auto-scroll, Korean IME safety, category-grouped tree, and top document navigator bar.
+- **Auto-Save & Version History**: 1-second debounced sequential auto-save queue (offline retry + Optimistic Locking), append-only version snapshots, snapshot preview, line-by-line Diff comparison, and one-click restore.
+- **Real-Time Collaboration & Messaging**: SSE live document sync, collaborator mouse pointer and typing caret indicators, instant `@member` mention Inbox alerts, workspace team channel, and 1:1 direct messages.
 - **Native Document–Issue Linking**: Create and embed live issue cards inline via `/issue`, convert selected text into tracked issues, reference items with `#KEY` and `@doc`, and inspect automatic backlinks on both sides.
-- **Keyboard-First Issue Tracker**: List and Kanban views, single-level sub-issues, cycles with progress tracking, labels, activity timeline, comments, unified search, and a polled Inbox without WebSocket overhead.
-- **Pure Self-Hosted Auth (No SMTP Required)**: First-boot `/setup` wizard creates your workspace and owner account. Add members directly with initial passwords or via single-use invite links, and reset passwords via admin UI links or CLI.
-- **Low Resource Footprint**: React SPA + Hono (Node.js 26) served from one container alongside tuned PostgreSQL 16 Alpine (~75 MiB idle combined RAM, no Redis or Elasticsearch required).
-- **Data Portability**: Export/import documents in GFM Markdown, soft-delete trash with restore, automatic orphan attachment cleanup.
+- **Keyboard-First Issue Tracker**: List and Kanban views, single-level sub-issues, cycles with progress tracking, labels, activity timeline, comments, and unified search.
+- **Pure Self-Hosted Auth & Admin Controls (No SMTP Required)**: First-boot `/setup` wizard creates your workspace and owner account. Add members directly or via single-use invite links, reset passwords via UI or CLI, configure max upload size, and run admin-only workspace or full factory resets.
+- **Low Resource Footprint & Data Portability**: React SPA + Hono (Node.js 26) served from one container alongside tuned PostgreSQL 16 Alpine (~75 MiB idle combined RAM), with GFM Markdown export/import, soft-delete trash with restore, and automatic orphan attachment cleanup.
 
 ## Quick Start (Docker Compose)
 
@@ -38,7 +39,7 @@ cp .env.example .env
 # Edit .env and set strong values for POSTGRES_PASSWORD and SESSION_SECRET
 # (e.g. openssl rand -hex 32)
 
-docker compose -f docker/docker-compose.yml up -d
+docker compose --env-file .env -f docker/docker-compose.yml up -d
 ```
 
 Open `http://localhost:3000` in your browser. On first launch, Consider redirects to `/setup` to configure the instance, first workspace, and owner account.
@@ -50,7 +51,7 @@ Open `http://localhost:3000` in your browser. On first launch, Consider redirect
   APP_PORT=3999
   APP_URL=http://192.168.0.10:3999
   ```
-- **Custom domain + automatic HTTPS**: Root-path or subdomain hosting (`https://consider.example.com`) is supported (subpath `/consider` is not supported). Setting `APP_URL=https://consider.example.com` automatically enables `Secure` session cookies and HSTS.
+- **Custom domain + automatic HTTPS**: Root-path or subdomain hosting (`https://consider.example.com`) is supported (subpath `/consider` is not supported). Setting `APP_URL=https://consider.example.com` and `TRUST_PROXY=true` in `.env` automatically enables `Secure` session cookies, HSTS, and real client-IP rate limiting behind your reverse proxy.
 
 Example with Caddy (automatic Let's Encrypt certificates):
 
@@ -73,8 +74,8 @@ Database state (`pg_data`) and uploaded files (`uploads_data`) live in dedicated
 sh scripts/backup.sh
 
 # 2. Pull the latest image and recreate the app container (data preserved)
-docker compose -f docker/docker-compose.yml pull
-docker compose -f docker/docker-compose.yml up -d
+docker compose --env-file .env -f docker/docker-compose.yml pull
+docker compose --env-file .env -f docker/docker-compose.yml up -d
 ```
 
 - **Pinning a specific version**: Set `CONSIDER_IMAGE=ghcr.io/considerapp/consider:0.1.0` in `.env` and bump the tag whenever you are ready to upgrade.
@@ -95,7 +96,7 @@ sh scripts/restore.sh backups/consider-backup-YYYYMMDD-HHMMSS.tar.gz
 If an administrator loses access on a server without email/SMTP:
 
 ```bash
-docker compose -f docker/docker-compose.yml exec app \
+docker compose --env-file .env -f docker/docker-compose.yml exec app \
     node dist/cli/reset-password.js admin@example.com
 ```
 

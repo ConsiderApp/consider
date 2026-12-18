@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const proseMirrorDocSchema = z
     .object({
         type: z.literal('doc'),
-        content: z.array(z.record(z.unknown())).optional()
+        content: z.array(z.record(z.string(), z.unknown())).optional()
     })
     .passthrough();
 
