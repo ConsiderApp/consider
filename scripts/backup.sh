@@ -18,22 +18,25 @@ if [ -f "$ENV_FILE" ]; then
     # shellcheck disable=SC1090
     . "$ENV_FILE"
     set +a
-    COMPOSE_ARGS="--env-file $ENV_FILE -f $COMPOSE_FILE"
-else
-    COMPOSE_ARGS="-f $COMPOSE_FILE"
 fi
+
+dc() {
+    if [ -f "$ENV_FILE" ]; then
+        docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
+    else
+        docker compose -f "$COMPOSE_FILE" "$@"
+    fi
+}
 
 PG_USER="${POSTGRES_USER:-consider}"
 PG_DB="${POSTGRES_DB:-consider}"
 
 echo "[backup] dumping PostgreSQL database (${PG_DB})..."
-# shellcheck disable=SC2086
-docker compose $COMPOSE_ARGS exec -T postgres \
+dc exec -T postgres \
     pg_dump -U "$PG_USER" -d "$PG_DB" --format=custom --no-owner > "${TMP_DIR}/db.dump"
 
 echo "[backup] archiving uploads volume..."
-# shellcheck disable=SC2086
-docker compose $COMPOSE_ARGS exec -T app \
+dc exec -T app \
     tar -C /data -cf - uploads > "${TMP_DIR}/uploads.tar"
 
 tar -C "$TMP_DIR" -czf "$ARCHIVE_PATH" db.dump uploads.tar
