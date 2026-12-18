@@ -51,4 +51,20 @@ describe('prosemirror helpers', () => {
         expect(exported).toContain('- [x] Block editor');
         expect(exported).toContain('```ts\nconst x = 1;\n```');
     });
+
+    it('strips dangerous javascript: and data: URLs during Markdown import', () => {
+        const md = [
+            'Click [evil](javascript:alert(1)) or [safe](https://example.com)',
+            '',
+            '![xss](javascript:alert(1))',
+            '',
+            '![ok](https://example.com/pic.png)'
+        ].join('\n');
+
+        const { doc } = markdownToProsemirror(md);
+        const serialized = JSON.stringify(doc);
+        expect(serialized).not.toContain('javascript:');
+        expect(serialized).toContain('https://example.com');
+        expect(serialized).toContain('https://example.com/pic.png');
+    });
 });

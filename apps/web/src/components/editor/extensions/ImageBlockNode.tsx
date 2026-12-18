@@ -3,8 +3,14 @@ import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tip
 import { Image as ImageIcon } from 'lucide-react';
 import { useState } from 'react';
 
+function isSafeImageUrl(raw: string): boolean {
+    const trimmed = raw.trim();
+    return trimmed.startsWith('/api/v1/uploads/') || /^https?:\/\//i.test(trimmed);
+}
+
 const ImageBlockView = ({ node, selected }: NodeViewProps) => {
-    const src = String(node.attrs.src ?? '');
+    const rawSrc = String(node.attrs.src ?? '');
+    const src = isSafeImageUrl(rawSrc) ? rawSrc.trim() : '';
     const alt = String(node.attrs.alt ?? '');
     const [failed, setFailed] = useState(false);
 

@@ -209,6 +209,16 @@ export function prosemirrorToMarkdown(title: string, doc: ProseMirrorDoc): strin
     return `${header}${blocks.join('\n\n')}\n`;
 }
 
+function isSafeLinkHref(url: string): boolean {
+    const trimmed = url.trim();
+    return /^(https?:\/\/|mailto:)/i.test(trimmed);
+}
+
+function isSafeImageSrc(url: string): boolean {
+    const trimmed = url.trim();
+    return trimmed.startsWith('/api/v1/uploads/') || /^https?:\/\//i.test(trimmed);
+}
+
 function parseInlineMarkdown(text: string): PMNode[] {
     if (!text) {
         return [];
@@ -234,11 +244,15 @@ function parseInlineMarkdown(text: string): PMNode[] {
         } else if (token.startsWith('[')) {
             const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
             if (linkMatch?.[1] && linkMatch[2]) {
-                nodes.push({
-                    type: 'text',
-                    text: linkMatch[1],
-                    marks: [{ type: 'link', attrs: { href: linkMatch[2] } }]
-                });
+                if (isSafeLinkHref(linkMatch[2])) {
+                    nodes.push({
+                        type: 'text',
+                        text: linkMatch[1],
+                        marks: [{ type: 'link', attrs: { href: linkMatch[2].trim() } }]
+                    });
+                } else {
+                    nodes.push({ type: 'text', text: linkMatch[1] });
+                }
             }
         }
         lastIdx = idx + token.length;
@@ -312,13 +326,15 @@ export function markdownToProsemirror(markdown: string): {
             continue;
         }
 
-        // 이미지 단독 줄
+        // 이미지 단독 줄 (javascript:/data: 스킴 차단)
         const img = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(trimmed);
         if (img?.[2]) {
-            content.push({
-                type: 'image',
-                attrs: { src: img[2], alt: img[1] ?? '' }
-            });
+            if (isSafeImageSrc(img[2])) {
+                content.push({
+                    type: 'image',
+                    attrs: { src: img[2].trim(), alt: img[1] ?? '' }
+                });
+            }
             i++;
             continue;
         }

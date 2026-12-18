@@ -25,10 +25,19 @@ import {
     type AuthContextVariables
 } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
+import { createRateLimitMiddleware } from '../middleware/rate-limit.js';
 import { realtimeHub } from '../services/realtime.js';
 import { clearUploadDirectory } from '../services/storage.js';
 
 export const setupRoutes = new Hono<{ Variables: AuthContextVariables }>();
+
+const setupInitRateLimit = createRateLimitMiddleware('setup-init', 5, 60_000);
+const factoryResetRateLimit = createRateLimitMiddleware('factory-reset', 5, 300_000);
+
+setupRoutes.use('*', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
+});
 
 setupRoutes.get('/status', async (c) => {
     const [settings] = await db
@@ -85,7 +94,7 @@ setupRoutes.patch('/settings', requireAuth, async (c) => {
     });
 });
 
-setupRoutes.post('/init', async (c) => {
+setupRoutes.post('/init', setupInitRateLimit, async (c) => {
     const body = setupInitSchema.parse(await c.req.json());
     const passwordHash = await hashPassword(body.adminPassword);
     const slug = slugifyWorkspace(body.workspaceName);
@@ -162,7 +171,7 @@ setupRoutes.post('/init', async (c) => {
 });
 
 // 인스턴스 완전 초기화 (관리자 전용: 모든 워크스페이스·계정·데이터·업로드 파일을 삭제하고 초기 설치 마법사로 복귀)
-setupRoutes.post('/factory-reset', requireAuth, async (c) => {
+setupRoutes.post('/factory-reset', requireAuth, factoryResetRateLimit, async (c) => {
     const user = c.get('user');
     const body = factoryResetSchema.parse(await c.req.json());
 

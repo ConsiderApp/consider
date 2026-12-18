@@ -29,18 +29,34 @@ workspaceUploadRoutes.post('/', async (c) => {
     const workspaceId = c.req.param('ws')!;
     const user = c.get('user');
 
-    const form = await c.req.formData();
-    const file = form.get('file');
-    if (!(file instanceof File)) {
-        throw new AppError(400, ERROR_CODES.VALIDATION, { field: 'file' });
-    }
-
     const [settings] = await db
         .select({ maxUploadMb: instanceSettings.maxUploadMb })
         .from(instanceSettings)
         .where(eq(instanceSettings.id, 1))
         .limit(1);
-    const maxBytes = (settings?.maxUploadMb ?? config.maxUploadMb) * 1024 * 1024;
+    const maxUploadMb = settings?.maxUploadMb ?? config.maxUploadMb;
+    const maxBytes = maxUploadMb * 1024 * 1024;
+
+    // 멀티파트 본문을 메모리에 적재하기 전에 Content-Length로 초과 용량 조기 차단
+    const contentLength = Number(c.req.header('content-length') ?? 0);
+    if (Number.isFinite(contentLength) && contentLength > maxBytes + 256 * 1024) {
+        throw new AppError(413, ERROR_CODES.UPLOAD_TOO_LARGE, {
+            maxBytes,
+            maxMb: maxUploadMb
+        });
+    }
+
+    const form = await c.req.formData();
+    const file = form.get('file');
+    if (!(file instanceof File)) {
+        throw new AppError(400, ERROR_CODES.VALIDATION, { field: 'file' });
+    }
+    if (file.size > maxBytes) {
+        throw new AppError(413, ERROR_CODES.UPLOAD_TOO_LARGE, {
+            maxBytes,
+            maxMb: maxUploadMb
+        });
+    }
 
     const buffer = Buffer.from(await file.arrayBuffer());
     const { mimeType, safeOriginalName } = validateUploadedFile(

@@ -478,7 +478,11 @@ const BlockEditor = ({
                 TableCell,
                 ImageBlockNode,
                 VideoNode,
-                Link.configure({ openOnClick: false, autolink: true }),
+                Link.configure({
+                    openOnClick: false,
+                    autolink: true,
+                    validate: (href) => /^(https?:\/\/|mailto:)/i.test(href)
+                }),
                 LinkEmbedNode,
                 LinkMentionNode,
                 PendingBlockNode,

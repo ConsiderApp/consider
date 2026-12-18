@@ -809,6 +809,21 @@ documentRoutes.post('/:id/presence', async (c) => {
     const user = c.get('user');
     const body = docPresenceSchema.parse(await c.req.json());
 
+    const [doc] = await db
+        .select({ id: documents.id })
+        .from(documents)
+        .where(
+            and(
+                eq(documents.id, docId),
+                eq(documents.workspaceId, workspaceId),
+                isNull(documents.deletedAt)
+            )
+        )
+        .limit(1);
+    if (!doc) {
+        throw new AppError(404, ERROR_CODES.NOT_FOUND);
+    }
+
     const users = realtimeHub.updateDocPresence(
         workspaceId,
         docId,
@@ -830,6 +845,21 @@ documentRoutes.post('/:id/live', async (c) => {
     const user = c.get('user');
     const body = docLiveUpdateSchema.parse(await c.req.json());
     const clientId = c.req.header('x-client-id');
+
+    const [doc] = await db
+        .select({ id: documents.id })
+        .from(documents)
+        .where(
+            and(
+                eq(documents.id, docId),
+                eq(documents.workspaceId, workspaceId),
+                isNull(documents.deletedAt)
+            )
+        )
+        .limit(1);
+    if (!doc) {
+        throw new AppError(404, ERROR_CODES.NOT_FOUND);
+    }
 
     realtimeHub.updateDocPresence(
         workspaceId,

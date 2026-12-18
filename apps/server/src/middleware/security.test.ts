@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import { isAllowedOrigin, securityHeaders } from './csrf.js';
-import { MemoryRateLimiter } from './rate-limit.js';
+import { MemoryRateLimiter, resolveClientIp } from './rate-limit.js';
 
 describe('security middlewares', () => {
     it('validates Origin and Referer against allowed origins', () => {
@@ -30,6 +30,9 @@ describe('security middlewares', () => {
         expect(httpRes.headers.get('x-content-type-options')).toBe('nosniff');
         expect(httpRes.headers.get('x-frame-options')).toBe('DENY');
         expect(httpRes.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+        expect(httpRes.headers.get('content-security-policy')).toContain("script-src 'self'");
+        expect(httpRes.headers.get('content-security-policy')).toContain("object-src 'none'");
+        expect(httpRes.headers.get('permissions-policy')).toContain('camera=()');
         expect(httpRes.headers.get('strict-transport-security')).toBeNull();
 
         const httpsApp = new Hono();
@@ -37,5 +40,21 @@ describe('security middlewares', () => {
         httpsApp.get('/ping', (c) => c.text('ok'));
         const httpsRes = await httpsApp.request('/ping');
         expect(httpsRes.headers.get('strict-transport-security')).toContain('max-age=');
+    });
+
+    it('ignores spoofed X-Forwarded-For headers unless TRUST_PROXY is enabled', async () => {
+        const app = new Hono();
+        app.get('/untrusted', (c) => c.text(resolveClientIp(c, false)));
+        app.get('/trusted', (c) => c.text(resolveClientIp(c, true)));
+
+        const untrusted = await app.request('/untrusted', {
+            headers: { 'X-Forwarded-For': '203.0.113.9' }
+        });
+        expect(await untrusted.text()).toBe('local');
+
+        const trusted = await app.request('/trusted', {
+            headers: { 'X-Forwarded-For': '203.0.113.9, 10.0.0.1' }
+        });
+        expect(await trusted.text()).toBe('203.0.113.9');
     });
 });

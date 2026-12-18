@@ -78,5 +78,6 @@ export const config = {
     sessionTtlDays: 14,
     uploadDir: process.env.UPLOAD_DIR ?? resolve(process.cwd(), '../../data/uploads'),
     maxUploadMb: Math.min(100, Math.max(1, Number(process.env.MAX_UPLOAD_MB ?? 10) || 10)),
+    trustProxy: process.env.TRUST_PROXY === 'true',
     trashRetentionDays: Number(process.env.TRASH_RETENTION_DAYS ?? 30)
 } as const;

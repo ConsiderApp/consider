@@ -29,7 +29,10 @@ const InlineMathView = ({ node, getPos, extension }: NodeViewProps) => {
         try {
             return katex.renderToString(formula || 'x', {
                 throwOnError: false,
-                displayMode: false
+                displayMode: false,
+                trust: false,
+                maxExpand: 100,
+                maxSize: 10
             });
         } catch {
             return '';
