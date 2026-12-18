@@ -3,13 +3,16 @@ import {
     createWorkspaceSchema,
     ERROR_CODES,
     resetWorkspaceSchema,
-    updateWorkspaceSchema
+    updateWorkspaceSchema,
+    type InviteLinkDto
 } from '@consider/shared';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { Hono } from 'hono';
+import { config } from '../config.js';
 import { db } from '../db/client.js';
 import {
     attachments,
+    authTokens,
     cycles,
     documents,
     entityLinks,
@@ -263,6 +266,85 @@ workspaceRoutes.delete(
         });
 
         realtimeHub.notifyMemberRemoved(workspaceId, targetUserId);
+        realtimeHub.broadcast(
+            workspaceId,
+            { type: 'workspace.invalidate', scope: 'members' },
+            { excludeClientId: c.req.header('x-client-id') }
+        );
+
+        return c.json({ data: { ok: true } });
+    }
+);
+
+// 관리자용 워크스페이스 초대 링크 현황 조회 (비밀번호 재설정 토큰은 절대 노출하지 않음)
+workspaceRoutes.get('/:id/invites', requireWorkspaceRole(['owner', 'admin']), async (c) => {
+    const workspaceId = c.req.param('id');
+    const rows = await db
+        .select({
+            id: authTokens.id,
+            displayCode: authTokens.displayCode,
+            role: authTokens.role,
+            maxUses: authTokens.maxUses,
+            useCount: authTokens.useCount,
+            expiresAt: authTokens.expiresAt,
+            usedAt: authTokens.usedAt,
+            createdAt: authTokens.createdAt,
+            createdByName: users.name
+        })
+        .from(authTokens)
+        .leftJoin(users, eq(authTokens.createdBy, users.id))
+        .where(and(eq(authTokens.workspaceId, workspaceId), eq(authTokens.kind, 'invite')))
+        .orderBy(desc(authTokens.createdAt))
+        .limit(50);
+
+    const now = Date.now();
+    const data: InviteLinkDto[] = rows.map((row) => {
+        const remainingUses =
+            row.maxUses === null ? null : Math.max(0, row.maxUses - row.useCount);
+        const isExpired = row.expiresAt.getTime() <= now;
+        const isExhausted =
+            row.usedAt !== null || (row.maxUses !== null && row.useCount >= row.maxUses);
+        return {
+            id: row.id,
+            code: row.displayCode ?? null,
+            url: row.displayCode ? `${config.appUrl}/invite/${row.displayCode}` : null,
+            role: row.role === 'admin' ? 'admin' : 'member',
+            maxUses: row.maxUses,
+            useCount: row.useCount,
+            remainingUses,
+            expiresAt: row.expiresAt.toISOString(),
+            isExpired,
+            isExhausted,
+            createdByName: row.createdByName ?? null,
+            createdAt: row.createdAt.toISOString()
+        };
+    });
+
+    return c.json({ data });
+});
+
+workspaceRoutes.delete(
+    '/:id/invites/:inviteId',
+    requireWorkspaceRole(['owner', 'admin']),
+    async (c) => {
+        const workspaceId = c.req.param('id');
+        const inviteId = c.req.param('inviteId');
+
+        const deleted = await db
+            .delete(authTokens)
+            .where(
+                and(
+                    eq(authTokens.id, inviteId),
+                    eq(authTokens.workspaceId, workspaceId),
+                    eq(authTokens.kind, 'invite')
+                )
+            )
+            .returning({ id: authTokens.id });
+
+        if (deleted.length === 0) {
+            throw new AppError(404, ERROR_CODES.NOT_FOUND);
+        }
+
         realtimeHub.broadcast(
             workspaceId,
             { type: 'workspace.invalidate', scope: 'members' },

@@ -233,6 +233,9 @@ const App = () => {
                     void queryClient.invalidateQueries({
                         queryKey: ['workspace-members', currentWorkspaceId]
                     });
+                    void queryClient.invalidateQueries({
+                        queryKey: ['workspace-invites', currentWorkspaceId]
+                    });
                 }
             } else if (event.type === 'message.created') {
                 const msg = event.message;

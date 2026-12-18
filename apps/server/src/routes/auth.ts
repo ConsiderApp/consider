@@ -8,7 +8,7 @@ import {
     updateProfileSchema,
     type WorkspaceRole
 } from '@consider/shared';
-import { and, eq, gt, isNull, ne } from 'drizzle-orm';
+import { and, eq, gt, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { config } from '../config.js';
 import { db } from '../db/client.js';
@@ -22,6 +22,7 @@ import {
 } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
 import { createRateLimitMiddleware, MemoryRateLimiter } from '../middleware/rate-limit.js';
+import { realtimeHub } from '../services/realtime.js';
 import { getAvailableUpdate } from '../services/update-check.js';
 
 export const authRoutes = new Hono<{ Variables: AuthContextVariables }>();
@@ -180,7 +181,7 @@ authRoutes.post('/change-password', requireAuth, passwordActionRateLimit, async 
     return c.json({ data: { ok: true } });
 });
 
-// 관리자용 1회용 초대 링크 및 비밀번호 재설정 링크 발급
+// 관리자용 초대 링크(커스텀 코드·다회 사용·만료 설정 지원) 및 1회용 비밀번호 재설정 링크 발급
 authRoutes.post('/tokens', requireAuth, async (c) => {
     const actor = c.get('user');
     const body = createAuthTokenSchema.parse(await c.req.json());
@@ -206,28 +207,59 @@ authRoutes.post('/tokens', requireAuth, async (c) => {
         }
     }
 
-    const rawToken = generateOpaqueToken(32);
+    const isInvite = body.kind === 'invite';
+    const rawToken = isInvite && body.customCode ? body.customCode : generateOpaqueToken(32);
     const tokenHash = hashToken(rawToken);
     const expiresAt = new Date(Date.now() + body.expiresInHours * 60 * 60 * 1000);
+    const maxUses = isInvite ? (body.maxUses === undefined ? 1 : body.maxUses) : 1;
 
-    await db.insert(authTokens).values({
-        tokenHash,
-        kind: body.kind,
-        workspaceId: body.workspaceId ?? null,
-        targetUserId: body.targetUserId ?? null,
-        role: body.role,
-        createdBy: actor.id,
-        expiresAt
-    });
+    if (isInvite && body.customCode) {
+        const [existingToken] = await db
+            .select({ id: authTokens.id })
+            .from(authTokens)
+            .where(eq(authTokens.tokenHash, tokenHash))
+            .limit(1);
+        if (existingToken) {
+            throw new AppError(409, ERROR_CODES.CONFLICT);
+        }
+    }
 
-    const path = body.kind === 'invite' ? `/invite/${rawToken}` : `/reset-password/${rawToken}`;
+    const [created] = await db
+        .insert(authTokens)
+        .values({
+            tokenHash,
+            kind: body.kind,
+            workspaceId: body.workspaceId ?? null,
+            targetUserId: body.targetUserId ?? null,
+            role: body.role,
+            displayCode: isInvite ? rawToken : null,
+            maxUses,
+            useCount: 0,
+            createdBy: actor.id,
+            expiresAt
+        })
+        .returning({ id: authTokens.id });
+
+    if (isInvite) {
+        realtimeHub.broadcast(
+            body.workspaceId,
+            { type: 'workspace.invalidate', scope: 'members' },
+            { excludeClientId: c.req.header('x-client-id') }
+        );
+    }
+
+    const path = isInvite ? `/invite/${rawToken}` : `/reset-password/${rawToken}`;
 
     return c.json(
         {
             data: {
+                id: created!.id,
                 kind: body.kind,
                 token: rawToken,
                 url: `${config.appUrl}${path}`,
+                role: body.role,
+                maxUses,
+                useCount: 0,
                 expiresAt: expiresAt.toISOString()
             }
         },
@@ -243,6 +275,8 @@ authRoutes.get('/tokens/:token', tokenActionRateLimit, async (c) => {
         .select({
             kind: authTokens.kind,
             role: authTokens.role,
+            maxUses: authTokens.maxUses,
+            useCount: authTokens.useCount,
             expiresAt: authTokens.expiresAt,
             workspaceName: workspaces.name
         })
@@ -252,7 +286,8 @@ authRoutes.get('/tokens/:token', tokenActionRateLimit, async (c) => {
             and(
                 eq(authTokens.tokenHash, tokenHash),
                 isNull(authTokens.usedAt),
-                gt(authTokens.expiresAt, new Date())
+                gt(authTokens.expiresAt, new Date()),
+                or(isNull(authTokens.maxUses), lt(authTokens.useCount, authTokens.maxUses))
             )
         )
         .limit(1);
@@ -266,6 +301,8 @@ authRoutes.get('/tokens/:token', tokenActionRateLimit, async (c) => {
             kind: record.kind,
             role: record.role,
             workspaceName: record.workspaceName,
+            maxUses: record.maxUses,
+            useCount: record.useCount,
             expiresAt: record.expiresAt.toISOString()
         }
     });
@@ -277,15 +314,20 @@ authRoutes.post('/accept-invite', tokenActionRateLimit, async (c) => {
     const passwordHash = await hashPassword(body.password);
 
     const result = await db.transaction(async (tx) => {
+        // 다회용 초대 링크 동시 수락 시 max_uses 초과를 막기 위해 원자적 증가 + 조건부 used_at 마감
         const [consumed] = await tx
             .update(authTokens)
-            .set({ usedAt: new Date() })
+            .set({
+                useCount: sql`${authTokens.useCount} + 1`,
+                usedAt: sql`CASE WHEN ${authTokens.maxUses} IS NOT NULL AND ${authTokens.useCount} + 1 >= ${authTokens.maxUses} THEN NOW() ELSE ${authTokens.usedAt} END`
+            })
             .where(
                 and(
                     eq(authTokens.tokenHash, tokenHash),
                     eq(authTokens.kind, 'invite'),
                     isNull(authTokens.usedAt),
-                    gt(authTokens.expiresAt, new Date())
+                    gt(authTokens.expiresAt, new Date()),
+                    or(isNull(authTokens.maxUses), lt(authTokens.useCount, authTokens.maxUses))
                 )
             )
             .returning();
@@ -321,13 +363,14 @@ authRoutes.post('/accept-invite', tokenActionRateLimit, async (c) => {
             role: consumed.role
         });
 
-        return createdUser!;
+        return { user: createdUser!, workspaceId: consumed.workspaceId };
     });
 
-    await createUserSession(c, result.id);
-    const userWorkspaces = await getUserWorkspaces(result.id);
+    realtimeHub.broadcast(result.workspaceId, { type: 'workspace.invalidate', scope: 'members' });
+    await createUserSession(c, result.user.id);
+    const userWorkspaces = await getUserWorkspaces(result.user.id);
 
-    return c.json({ data: { user: result, workspaces: userWorkspaces } }, 201);
+    return c.json({ data: { user: result.user, workspaces: userWorkspaces } }, 201);
 });
 
 authRoutes.post('/reset-password', tokenActionRateLimit, async (c) => {

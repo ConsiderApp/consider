@@ -248,6 +248,16 @@ export const MIGRATIONS: readonly SqlMigration[] = [
             ALTER TABLE instance_settings
                 ADD COLUMN IF NOT EXISTS max_upload_mb INTEGER NOT NULL DEFAULT 10;
         `
+    },
+    {
+        version: '0005',
+        name: 'custom_invite_links',
+        sql: `
+            ALTER TABLE auth_tokens
+                ADD COLUMN IF NOT EXISTS display_code TEXT,
+                ADD COLUMN IF NOT EXISTS max_uses INTEGER DEFAULT 1,
+                ADD COLUMN IF NOT EXISTS use_count INTEGER NOT NULL DEFAULT 0;
+        `
     }
 ];
 

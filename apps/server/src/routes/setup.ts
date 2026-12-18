@@ -28,11 +28,30 @@ import { AppError } from '../middleware/error-handler.js';
 import { createRateLimitMiddleware } from '../middleware/rate-limit.js';
 import { realtimeHub } from '../services/realtime.js';
 import { clearUploadDirectory } from '../services/storage.js';
+import { checkForUpdates, getSystemVersionStatus } from '../services/update-check.js';
 
 export const setupRoutes = new Hono<{ Variables: AuthContextVariables }>();
 
 const setupInitRateLimit = createRateLimitMiddleware('setup-init', 5, 60_000);
 const factoryResetRateLimit = createRateLimitMiddleware('factory-reset', 5, 300_000);
+const versionCheckRateLimit = createRateLimitMiddleware('version-check', 6, 60_000);
+
+async function requireInstanceAdmin(userId: string): Promise<void> {
+    const [adminMembership] = await db
+        .select({ role: workspaceMembers.role })
+        .from(workspaceMembers)
+        .where(
+            and(
+                eq(workspaceMembers.userId, userId),
+                inArray(workspaceMembers.role, ['owner', 'admin'])
+            )
+        )
+        .limit(1);
+
+    if (!adminMembership) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
+}
 
 setupRoutes.use('*', async (c, next) => {
     await next();
@@ -61,20 +80,7 @@ setupRoutes.patch('/settings', requireAuth, async (c) => {
     const user = c.get('user');
     const body = updateInstanceSettingsSchema.parse(await c.req.json());
 
-    const [adminMembership] = await db
-        .select({ role: workspaceMembers.role })
-        .from(workspaceMembers)
-        .where(
-            and(
-                eq(workspaceMembers.userId, user.id),
-                inArray(workspaceMembers.role, ['owner', 'admin'])
-            )
-        )
-        .limit(1);
-
-    if (!adminMembership) {
-        throw new AppError(403, ERROR_CODES.FORBIDDEN);
-    }
+    await requireInstanceAdmin(user.id);
 
     const [updated] = await db
         .update(instanceSettings)
@@ -92,6 +98,21 @@ setupRoutes.patch('/settings', requireAuth, async (c) => {
             maxUploadMb: updated?.maxUploadMb ?? body.maxUploadMb
         }
     });
+});
+
+// 현재 버전 및 업데이트 가능 여부 조회 (관리자 전용)
+setupRoutes.get('/version', requireAuth, async (c) => {
+    const user = c.get('user');
+    await requireInstanceAdmin(user.id);
+    return c.json({ data: getSystemVersionStatus() });
+});
+
+// 수동 업데이트 확인 (관리자 전용, GitHub Releases 즉시 조회)
+setupRoutes.post('/version/check', requireAuth, versionCheckRateLimit, async (c) => {
+    const user = c.get('user');
+    await requireInstanceAdmin(user.id);
+    await checkForUpdates();
+    return c.json({ data: getSystemVersionStatus() });
 });
 
 setupRoutes.post('/init', setupInitRateLimit, async (c) => {
