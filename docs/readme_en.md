@@ -137,7 +137,7 @@ pnpm run build        # Production build (shared -> web -> server)
 - **Backend (`apps/server`)**: Node.js 26, Hono, Drizzle ORM, PostgreSQL 16 (`pg_trgm` search, `crypto.scrypt` auth)
 - **Shared (`packages/shared`)**: Zod contracts, error codes, DTO types, ProseMirror/Markdown utilities
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the database schema, API contracts, security invariants, and roadmap.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the database schema, API contracts, security invariants, and roadmap, and [changelog_en.md](changelog_en.md) ([한국어](../CHANGELOG.md)) for release notes.
 
 ## Contributing & Security
 
