@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+    createDocumentSchema,
+    proseMirrorDocSchema,
+    restoreDocumentVersionSchema,
+    updateDocumentSchema
+} from './documents.js';
+import {
+    docLiveUpdateSchema,
     extractEntityLinks,
     extractMentionedUserIds,
     factoryResetSchema,
     resetWorkspaceSchema,
-    setupInitSchema
+    setupInitSchema,
+    updateInstanceSettingsSchema
 } from './schemas.js';
 
 describe('shared schemas & helpers', () => {
@@ -62,5 +70,53 @@ describe('shared schemas & helpers', () => {
         expect(
             factoryResetSchema.parse({ password: 'secret-password', confirmPhrase: 'RESET' })
         ).toEqual({ password: 'secret-password', confirmPhrase: 'RESET' });
+    });
+
+    it('validates Zod v4 ProseMirror, document, live update and instance settings schemas', () => {
+        const doc = proseMirrorDocSchema.parse({
+            type: 'doc',
+            content: [
+                {
+                    type: 'paragraph',
+                    attrs: { textAlign: 'left' },
+                    content: [{ type: 'text', text: 'hello' }]
+                }
+            ],
+            extraMeta: true
+        });
+        expect(doc.type).toBe('doc');
+        expect((doc as Record<string, unknown>).extraMeta).toBe(true);
+        expect(() => proseMirrorDocSchema.parse({ type: 'paragraph' })).toThrow();
+
+        const created = createDocumentSchema.parse({
+            parentId: '11111111-2222-4333-8444-555555555555',
+            title: 'Spec',
+            contentJson: doc
+        });
+        expect(created.title).toBe('Spec');
+        expect(() => createDocumentSchema.parse({ parentId: 'not-a-uuid' })).toThrow();
+
+        const updated = updateDocumentSchema.parse({
+            version: 2,
+            title: 'Spec v2',
+            contentJson: doc,
+            createVersionSnapshot: true,
+            versionWindowSec: 60
+        });
+        expect(updated.version).toBe(2);
+        expect(() => updateDocumentSchema.parse({ version: 0 })).toThrow();
+
+        expect(restoreDocumentVersionSchema.parse({ expectedRevision: 3 })).toEqual({
+            expectedRevision: 3
+        });
+        expect(
+            docLiveUpdateSchema.parse({ title: 'Live', contentJson: doc, cursorX: 10, cursorY: 20 })
+                .title
+        ).toBe('Live');
+        expect(updateInstanceSettingsSchema.parse({ maxUploadMb: 20 })).toEqual({
+            maxUploadMb: 20
+        });
+        expect(() => updateInstanceSettingsSchema.parse({ maxUploadMb: 0 })).toThrow();
+        expect(() => updateInstanceSettingsSchema.parse({ maxUploadMb: 101 })).toThrow();
     });
 });

@@ -14,6 +14,23 @@ if [ ! -f "$ARCHIVE_PATH" ]; then
 fi
 
 COMPOSE_FILE="${COMPOSE_FILE:-docker/docker-compose.yml}"
+ENV_FILE="${ENV_FILE:-.env}"
+
+if [ -f "$ENV_FILE" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "$ENV_FILE"
+    set +a
+fi
+
+dc() {
+    if [ -f "$ENV_FILE" ]; then
+        docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
+    else
+        docker compose -f "$COMPOSE_FILE" "$@"
+    fi
+}
+
 PG_USER="${POSTGRES_USER:-consider}"
 PG_DB="${POSTGRES_DB:-consider}"
 
@@ -30,11 +47,11 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 tar -C "$TMP_DIR" -xzf "$ARCHIVE_PATH"
 
 echo "[restore] restoring PostgreSQL database (${PG_DB})..."
-docker compose -f "$COMPOSE_FILE" exec -T postgres \
+dc exec -T postgres \
     pg_restore -U "$PG_USER" -d "$PG_DB" --clean --if-exists --no-owner < "${TMP_DIR}/db.dump"
 
 echo "[restore] restoring uploads volume..."
-docker compose -f "$COMPOSE_FILE" exec -T app \
+dc exec -T app \
     sh -c 'rm -rf /data/uploads/* && tar -C /data -xf -' < "${TMP_DIR}/uploads.tar"
 
 echo "[restore] done"

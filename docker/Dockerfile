@@ -24,6 +24,8 @@ RUN pnpm --filter @consider/shared build \
 FROM node:26-alpine AS runner
 WORKDIR /app
 
+ARG APP_VERSION=
+
 LABEL org.opencontainers.image.authors="zzansalt (https://github.com/zzansalt)" \
       org.opencontainers.image.source="https://github.com/ConsiderApp/consider" \
       org.opencontainers.image.licenses="Apache-2.0"
@@ -31,6 +33,7 @@ LABEL org.opencontainers.image.authors="zzansalt (https://github.com/zzansalt)" 
 ENV NODE_ENV=production \
     PORT=3000 \
     UPLOAD_DIR=/data/uploads \
+    APP_VERSION=${APP_VERSION} \
     NODE_OPTIONS="--max-old-space-size=256"
 
 RUN addgroup -S app && adduser -S app -G app \
