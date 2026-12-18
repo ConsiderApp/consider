@@ -6,6 +6,21 @@ All notable changes, new features, bug fixes, and security updates for Consider 
 
 ---
 
+## [0.1.1] - 2026-12-18
+
+Adds customizable multi-use invite links with an admin status dashboard and an admin System version & update panel.
+
+### New
+- **Custom Multi-Use Invite Links & Status Dashboard (Admin Only)**:
+  - Customize invite link codes (`/invite/<custom-code>`, automatically normalized to lowercase), expiration (1h–1y), max uses (1–50 or unlimited), and role (`member`/`admin`).
+  - View all workspace invite links in the new **Invite links** panel with live status badges (Active / Expired / Used up), remaining uses, expiry dates, one-click copy, and delete controls.
+  - Added migration `0005_custom_invite_links` and atomic `use_count` increment on invite acceptance to prevent race conditions under concurrent sign-ups.
+- **Admin System Version & Update Panel**:
+  - Added the admin-only **System** tab in Settings showing the current Consider version, update availability, last check timestamp, and a manual **Check for updates** button (rate-limited).
+  - Added direct links to **Release notes**, **Changelog**, and **GitHub**, along with a one-click copyable **Docker update command** guide.
+
+---
+
 ## [0.1.0] - 2026-12-18
 
 Initial public release of **Consider** — an open-source, self-hosted unified **block-based document editor + issue tracker** built to run smoothly on low-spec servers (`1 vCPU / 1 GB RAM`, `linux/amd64`, `linux/arm64`, and Windows Docker Desktop).

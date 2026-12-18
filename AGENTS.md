@@ -108,6 +108,13 @@ pnpm build
 - API 스키마, DB 테이블, Tiptap 커스텀 노드 규격, 단축키 맵이 바뀌면 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)를 함께 갱신한다.
 - 프론트엔드 UI 텍스트를 추가/변경할 때는 `apps/web/src/i18n/locales/en.json`과 `ko.json` 양쪽 모두 반영한다.
 
+## 커밋 및 릴리스 컨벤션
+
+- 일반 변경 커밋은 `feat:`, `fix:`, `refactor:`, `docs:`, `chore:` 접두사를 사용한다.
+- **버전 릴리스 커밋**은 일반 커밋과 한눈에 구분되도록 반드시 `release: vX.Y.Z` 형식(예: `release: v0.1.1`)으로 작성한다.
+  - 릴리스 커밋에는 모든 워크스페이스 `package.json` 버전 동기화 및 `CHANGELOG.md`·`docs/changelog_en.md`의 `## [X.Y.Z] - YYYY-MM-DD` 섹션 추가를 포함한다.
+  - 릴리스 PR이 `main`에 머지된 뒤 같은 버전의 Annotated 태그(`vX.Y.Z`)를 생성·푸시해 Docker 멀티아치 빌드 및 GitHub 릴리스 노트를 발행한다.
+
 ## 작업 마무리 체크리스트
 
 변경 후 로컬에서 아래 검사를 통과시킨 뒤 작업을 마친다.
