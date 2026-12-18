@@ -1,15 +1,37 @@
 import type {
+    InviteLinkDto,
     Locale,
     SessionUserDto,
+    SystemVersionDto,
     WorkspaceMemberDto,
     WorkspaceSummaryDto
 } from '@consider/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Copy, KeyRound, Link2, RotateCcw, Trash2, UserPlus } from 'lucide-react';
+import {
+    AlertTriangle,
+    Check,
+    Copy,
+    ExternalLink,
+    KeyRound,
+    Link2,
+    RefreshCw,
+    RotateCcw,
+    Tag,
+    Trash2,
+    UserPlus
+} from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useI18n } from '../../i18n/index.js';
 import { ApiClientError, apiRequest } from '../../lib/apiClient.js';
 import { useUIStore } from '../../lib/useUIStore.js';
+
+const CUSTOM_INVITE_CODE_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,39}$/;
+
+const DOCKER_UPDATE_COMMANDS = [
+    'sh scripts/backup.sh',
+    'docker compose --env-file .env -f docker/docker-compose.yml pull',
+    'docker compose --env-file .env -f docker/docker-compose.yml up -d'
+].join('\n');
 
 interface SettingsPageProps {
     user: SessionUserDto;
@@ -30,7 +52,7 @@ const SettingsPage = ({
     onWorkspaceReset,
     onFactoryReset
 }: SettingsPageProps) => {
-    const { t, setLocale, formatDate } = useI18n();
+    const { t, locale, setLocale, formatDate } = useI18n();
     const {
         autosaveDebounceMs,
         setAutosaveDebounceMs,
@@ -40,7 +62,7 @@ const SettingsPage = ({
     const queryClient = useQueryClient();
 
     const isAdmin = workspace?.role === 'owner' || workspace?.role === 'admin';
-    const [tab, setTab] = useState<'profile' | 'members' | 'reset'>('profile');
+    const [tab, setTab] = useState<'profile' | 'members' | 'system'>('profile');
 
     // Profile form
     const [profileName, setProfileName] = useState(user.name);
@@ -61,10 +83,17 @@ const SettingsPage = ({
     const [mustChange, setMustChange] = useState(true);
     const [memberError, setMemberError] = useState<string | null>(null);
 
-    // Generated links
+    // Generated invite links
     const [inviteRole, setInviteRole] = useState<'admin' | 'member'>('member');
+    const [inviteExpiresHours, setInviteExpiresHours] = useState<number>(24 * 7);
+    const [inviteMaxUses, setInviteMaxUses] = useState<string>('1');
+    const [inviteCustomCode, setInviteCustomCode] = useState('');
     const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+    const [inviteError, setInviteError] = useState<string | null>(null);
+    const [inviteGenerating, setInviteGenerating] = useState(false);
     const [copiedUrl, setCopiedUrl] = useState(false);
+    const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
+    const [copiedUpdateCmd, setCopiedUpdateCmd] = useState(false);
     const [resetNotice, setResetNotice] = useState<string | null>(null);
 
     // Admin reset forms
@@ -85,6 +114,38 @@ const SettingsPage = ({
         queryFn: () =>
             apiRequest<WorkspaceMemberDto[]>(`/api/v1/workspaces/${workspace!.id}/members`),
         enabled: Boolean(workspace?.id) && tab === 'members'
+    });
+
+    const invitesQuery = useQuery({
+        queryKey: ['workspace-invites', workspace?.id],
+        queryFn: () => apiRequest<InviteLinkDto[]>(`/api/v1/workspaces/${workspace!.id}/invites`),
+        enabled: Boolean(workspace?.id) && isAdmin && tab === 'members'
+    });
+
+    const deleteInviteMutation = useMutation({
+        mutationFn: (inviteId: string) =>
+            apiRequest<{ ok: boolean }>(
+                `/api/v1/workspaces/${workspace!.id}/invites/${inviteId}`,
+                { method: 'DELETE' }
+            ),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['workspace-invites', workspace?.id] });
+        }
+    });
+
+    const systemVersionQuery = useQuery({
+        queryKey: ['system-version'],
+        queryFn: () => apiRequest<SystemVersionDto>('/api/v1/setup/version'),
+        enabled: isAdmin && tab === 'system'
+    });
+
+    const checkUpdatesMutation = useMutation({
+        mutationFn: () =>
+            apiRequest<SystemVersionDto>('/api/v1/setup/version/check', { method: 'POST' }),
+        onSuccess: (data) => {
+            queryClient.setQueryData(['system-version'], data);
+            void queryClient.invalidateQueries({ queryKey: ['auth-me'] });
+        }
     });
 
     const createMemberMutation = useMutation({
@@ -159,17 +220,41 @@ const SettingsPage = ({
         if (!workspace) {
             return;
         }
-        const res = await apiRequest<{ url: string }>('/api/v1/auth/tokens', {
-            method: 'POST',
-            body: JSON.stringify({
-                kind: 'invite',
-                workspaceId: workspace.id,
-                role: inviteRole,
-                expiresInHours: 24 * 7
-            })
-        });
-        setInviteUrl(res.url);
-        setCopiedUrl(false);
+        setInviteError(null);
+        const trimmedCode = inviteCustomCode.trim();
+        if (trimmedCode && !CUSTOM_INVITE_CODE_RE.test(trimmedCode)) {
+            setInviteError(t('settings.inviteCustomCodeInvalid'));
+            return;
+        }
+        setInviteGenerating(true);
+        try {
+            const parsedMaxUses = inviteMaxUses === 'unlimited' ? null : Number(inviteMaxUses);
+            const res = await apiRequest<{ url: string }>('/api/v1/auth/tokens', {
+                method: 'POST',
+                body: JSON.stringify({
+                    kind: 'invite',
+                    workspaceId: workspace.id,
+                    role: inviteRole,
+                    expiresInHours: inviteExpiresHours,
+                    maxUses: parsedMaxUses,
+                    ...(trimmedCode ? { customCode: trimmedCode } : {})
+                })
+            });
+            setInviteUrl(res.url);
+            setInviteCustomCode('');
+            setCopiedUrl(false);
+            void queryClient.invalidateQueries({ queryKey: ['workspace-invites', workspace.id] });
+        } catch (err) {
+            if (err instanceof ApiClientError && err.code === 'ERR_CONFLICT') {
+                setInviteError(t('settings.inviteCustomCodeConflict'));
+            } else if (err instanceof ApiClientError) {
+                setInviteError(t(`errors.${err.code}`));
+            } else {
+                setInviteError(t('errors.ERR_INTERNAL'));
+            }
+        } finally {
+            setInviteGenerating(false);
+        }
     };
 
     const handleResetMemberPassword = async (targetUserId: string) => {
@@ -289,14 +374,14 @@ const SettingsPage = ({
                 {isAdmin ? (
                     <button
                         type="button"
-                        onClick={() => setTab('reset')}
+                        onClick={() => setTab('system')}
                         className={`cursor-pointer border-b-2 px-3 py-2 text-[13px] ${
-                            tab === 'reset'
-                                ? 'border-[var(--negative)] font-medium text-[var(--negative)]'
+                            tab === 'system'
+                                ? 'border-[var(--accent)] font-medium text-[var(--text-primary)]'
                                 : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                         }`}
                     >
-                        {t('settings.resetTab')}
+                        {t('settings.systemTab')}
                     </button>
                 ) : null}
             </div>
@@ -591,16 +676,132 @@ const SettingsPage = ({
                                     </p>
 
                                     <div className="mt-4 flex flex-col gap-3">
-                                        <select
-                                            value={inviteRole}
-                                            onChange={(e) =>
-                                                setInviteRole(e.target.value as 'admin' | 'member')
-                                            }
-                                            className={inputClass}
-                                        >
-                                            <option value="member">{t('settings.roleMember')}</option>
-                                            <option value="admin">{t('settings.roleAdmin')}</option>
-                                        </select>
+                                        <div className="flex flex-col gap-1">
+                                            <label
+                                                htmlFor="invite-custom-code"
+                                                className="text-[11px] text-[var(--text-muted)]"
+                                            >
+                                                {t('settings.inviteCustomCode')}
+                                            </label>
+                                            <input
+                                                id="invite-custom-code"
+                                                value={inviteCustomCode}
+                                                onChange={(e) => {
+                                                    setInviteCustomCode(e.target.value);
+                                                    setInviteError(null);
+                                                }}
+                                                placeholder={t('settings.inviteCustomCodePlaceholder')}
+                                                maxLength={40}
+                                                className={inputClass}
+                                            />
+                                            <span className="font-mono-tabular truncate text-[11px] text-[var(--text-muted)]">
+                                                {`${window.location.origin}/invite/${inviteCustomCode.trim() || '...'}`}
+                                            </span>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                                            <div className="flex flex-col gap-1">
+                                                <label
+                                                    htmlFor="invite-role"
+                                                    className="text-[11px] text-[var(--text-muted)]"
+                                                >
+                                                    {t('settings.role')}
+                                                </label>
+                                                <select
+                                                    id="invite-role"
+                                                    value={inviteRole}
+                                                    onChange={(e) =>
+                                                        setInviteRole(
+                                                            e.target.value as 'admin' | 'member'
+                                                        )
+                                                    }
+                                                    className={inputClass}
+                                                >
+                                                    <option value="member">
+                                                        {t('settings.roleMember')}
+                                                    </option>
+                                                    <option value="admin">
+                                                        {t('settings.roleAdmin')}
+                                                    </option>
+                                                </select>
+                                            </div>
+                                            <div className="flex flex-col gap-1">
+                                                <label
+                                                    htmlFor="invite-expiry"
+                                                    className="text-[11px] text-[var(--text-muted)]"
+                                                >
+                                                    {t('settings.inviteExpiry')}
+                                                </label>
+                                                <select
+                                                    id="invite-expiry"
+                                                    value={inviteExpiresHours}
+                                                    onChange={(e) =>
+                                                        setInviteExpiresHours(Number(e.target.value))
+                                                    }
+                                                    className={inputClass}
+                                                >
+                                                    <option value={1}>
+                                                        {t('settings.inviteExpiry1h')}
+                                                    </option>
+                                                    <option value={24}>
+                                                        {t('settings.inviteExpiry24h')}
+                                                    </option>
+                                                    <option value={24 * 7}>
+                                                        {t('settings.inviteExpiry7d')}
+                                                    </option>
+                                                    <option value={24 * 30}>
+                                                        {t('settings.inviteExpiry30d')}
+                                                    </option>
+                                                    <option value={24 * 90}>
+                                                        {t('settings.inviteExpiry90d')}
+                                                    </option>
+                                                    <option value={24 * 365}>
+                                                        {t('settings.inviteExpiry365d')}
+                                                    </option>
+                                                </select>
+                                            </div>
+                                            <div className="flex flex-col gap-1">
+                                                <label
+                                                    htmlFor="invite-max-uses"
+                                                    className="text-[11px] text-[var(--text-muted)]"
+                                                >
+                                                    {t('settings.inviteMaxUses')}
+                                                </label>
+                                                <select
+                                                    id="invite-max-uses"
+                                                    value={inviteMaxUses}
+                                                    onChange={(e) =>
+                                                        setInviteMaxUses(e.target.value)
+                                                    }
+                                                    className={inputClass}
+                                                >
+                                                    <option value="1">
+                                                        {t('settings.inviteMaxUses1')}
+                                                    </option>
+                                                    <option value="5">
+                                                        {t('settings.inviteMaxUses5')}
+                                                    </option>
+                                                    <option value="10">
+                                                        {t('settings.inviteMaxUses10')}
+                                                    </option>
+                                                    <option value="25">
+                                                        {t('settings.inviteMaxUses25')}
+                                                    </option>
+                                                    <option value="50">
+                                                        {t('settings.inviteMaxUses50')}
+                                                    </option>
+                                                    <option value="unlimited">
+                                                        {t('settings.inviteMaxUsesUnlimited')}
+                                                    </option>
+                                                </select>
+                                            </div>
+                                        </div>
+
+                                        {inviteError ? (
+                                            <p className="text-[12px] text-[var(--negative)]">
+                                                {inviteError}
+                                            </p>
+                                        ) : null}
 
                                         {inviteUrl ? (
                                             <div className="flex items-center gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 py-2">
@@ -625,12 +826,151 @@ const SettingsPage = ({
 
                                 <button
                                     type="button"
-                                    onClick={handleGenerateInvite}
-                                    className="mt-4 h-9 w-full cursor-pointer rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[13px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                                    disabled={inviteGenerating}
+                                    onClick={() => void handleGenerateInvite()}
+                                    className="mt-4 h-9 w-full cursor-pointer rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] text-[13px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50"
                                 >
                                     {t('settings.generateInvite')}
                                 </button>
                             </div>
+                        </div>
+                    ) : null}
+
+                    {isAdmin ? (
+                        <div className="overflow-hidden rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-3">
+                                <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                                    {t('settings.inviteListTitle')}
+                                </span>
+                                <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+                                    {(invitesQuery.data ?? []).length}
+                                </span>
+                            </div>
+                            {(invitesQuery.data ?? []).length === 0 ? (
+                                <p className="px-4 py-4 text-[12px] text-[var(--text-muted)]">
+                                    {t('settings.inviteListEmpty')}
+                                </p>
+                            ) : (
+                                <div className="divide-y divide-[var(--border-hairline)]">
+                                    {(invitesQuery.data ?? []).map((invite) => {
+                                        const isInactive = invite.isExpired || invite.isExhausted;
+                                        const statusLabel = invite.isExhausted
+                                            ? t('settings.inviteStatusExhausted')
+                                            : invite.isExpired
+                                              ? t('settings.inviteStatusExpired')
+                                              : t('settings.inviteStatusActive');
+                                        const usageText =
+                                            invite.maxUses === null
+                                                ? t('settings.inviteUsesUnlimited').replace(
+                                                      '{used}',
+                                                      String(invite.useCount)
+                                                  )
+                                                : t('settings.inviteUsesLimited')
+                                                      .replace('{used}', String(invite.useCount))
+                                                      .replace('{max}', String(invite.maxUses))
+                                                      .replace(
+                                                          '{remaining}',
+                                                          String(invite.remainingUses ?? 0)
+                                                      );
+                                        return (
+                                            <div
+                                                key={invite.id}
+                                                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                                            >
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <span
+                                                            className={`font-mono-tabular truncate text-[13px] font-medium ${
+                                                                isInactive
+                                                                    ? 'text-[var(--text-muted)] line-through'
+                                                                    : 'text-[var(--text-primary)]'
+                                                            }`}
+                                                        >
+                                                            {invite.code
+                                                                ? `/invite/${invite.code}`
+                                                                : t('settings.inviteLegacyCode')}
+                                                        </span>
+                                                        <span className="font-mono-tabular rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                                                            {invite.role}
+                                                        </span>
+                                                        <span
+                                                            className={`rounded-[5px] px-1.5 py-0.5 text-[11px] font-medium ${
+                                                                isInactive
+                                                                    ? 'bg-[var(--bg-raised)] text-[var(--text-muted)]'
+                                                                    : 'bg-[var(--positive)]/15 text-[var(--positive)]'
+                                                            }`}
+                                                        >
+                                                            {statusLabel}
+                                                        </span>
+                                                    </div>
+                                                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-[var(--text-muted)]">
+                                                        <span className="font-mono-tabular">
+                                                            {usageText}
+                                                        </span>
+                                                        <span>·</span>
+                                                        <span>
+                                                            {t('settings.inviteExpiresAt').replace(
+                                                                '{date}',
+                                                                formatDate(invite.expiresAt)
+                                                            )}
+                                                        </span>
+                                                        {invite.createdByName ? (
+                                                            <>
+                                                                <span>·</span>
+                                                                <span>{invite.createdByName}</span>
+                                                            </>
+                                                        ) : null}
+                                                    </div>
+                                                </div>
+                                                <div className="flex items-center gap-1.5">
+                                                    {invite.url ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                navigator.clipboard?.writeText(
+                                                                    invite.url!
+                                                                );
+                                                                setCopiedInviteId(invite.id);
+                                                                setTimeout(
+                                                                    () =>
+                                                                        setCopiedInviteId((cur) =>
+                                                                            cur === invite.id
+                                                                                ? null
+                                                                                : cur
+                                                                        ),
+                                                                    1800
+                                                                );
+                                                            }}
+                                                            title={t('common.copy')}
+                                                            className="flex h-7 cursor-pointer items-center gap-1 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 text-[11px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                                                        >
+                                                            {copiedInviteId === invite.id ? (
+                                                                <Check size={13} strokeWidth={1.6} />
+                                                            ) : (
+                                                                <Copy size={13} strokeWidth={1.5} />
+                                                            )}
+                                                            {copiedInviteId === invite.id
+                                                                ? t('common.copied')
+                                                                : t('common.copy')}
+                                                        </button>
+                                                    ) : null}
+                                                    <button
+                                                        type="button"
+                                                        disabled={deleteInviteMutation.isPending}
+                                                        onClick={() =>
+                                                            deleteInviteMutation.mutate(invite.id)
+                                                        }
+                                                        title={t('settings.inviteDelete')}
+                                                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--negative)] disabled:opacity-50"
+                                                    >
+                                                        <Trash2 size={15} strokeWidth={1.5} />
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
                         </div>
                     ) : null}
 
@@ -694,6 +1034,146 @@ const SettingsPage = ({
                 </div>
             ) : isAdmin ? (
                 <div className="mt-6 flex flex-col gap-6">
+                    {/* 버전 정보 및 업데이트 확인 */}
+                    <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex items-center gap-2 text-[15px] font-medium text-[var(--text-primary)]">
+                                <Tag size={16} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                                {t('settings.versionTitle')}
+                            </div>
+                            <button
+                                type="button"
+                                disabled={checkUpdatesMutation.isPending}
+                                onClick={() => checkUpdatesMutation.mutate()}
+                                className="flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-50"
+                            >
+                                <RefreshCw
+                                    size={13}
+                                    strokeWidth={1.6}
+                                    className={checkUpdatesMutation.isPending ? 'animate-spin' : ''}
+                                />
+                                {checkUpdatesMutation.isPending
+                                    ? t('settings.checkingUpdates')
+                                    : t('settings.checkUpdatesBtn')}
+                            </button>
+                        </div>
+
+                        {systemVersionQuery.data ? (
+                            <div className="mt-4 flex flex-col gap-4">
+                                <div className="flex flex-wrap items-center gap-2.5">
+                                    <span className="text-[12px] text-[var(--text-secondary)]">
+                                        {t('settings.currentVersion')}
+                                    </span>
+                                    <span className="font-mono-tabular rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 py-0.5 text-[12px] font-medium text-[var(--text-primary)]">
+                                        v{systemVersionQuery.data.currentVersion}
+                                    </span>
+                                    {systemVersionQuery.data.updateAvailable &&
+                                    systemVersionQuery.data.latestVersion ? (
+                                        <span className="font-mono-tabular rounded-[6px] bg-[var(--accent)]/15 px-2 py-0.5 text-[12px] font-medium text-[var(--accent)]">
+                                            {t('settings.updateAvailableBadge').replace(
+                                                '{version}',
+                                                systemVersionQuery.data.latestVersion
+                                            )}
+                                        </span>
+                                    ) : !systemVersionQuery.data.checkEnabled ? (
+                                        <span className="rounded-[6px] bg-[var(--bg-raised)] px-2 py-0.5 text-[12px] text-[var(--text-muted)]">
+                                            {t('settings.updateCheckDisabled')}
+                                        </span>
+                                    ) : (
+                                        <span className="rounded-[6px] bg-[var(--positive)]/15 px-2 py-0.5 text-[12px] font-medium text-[var(--positive)]">
+                                            {t('settings.upToDate')}
+                                        </span>
+                                    )}
+                                </div>
+
+                                <div className="text-[12px] text-[var(--text-muted)]">
+                                    {systemVersionQuery.data.checkedAt
+                                        ? t('settings.lastChecked').replace(
+                                              '{date}',
+                                              formatDate(systemVersionQuery.data.checkedAt)
+                                          )
+                                        : t('settings.neverChecked')}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <a
+                                        href={systemVersionQuery.data.releaseUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                                    >
+                                        {t('settings.viewReleaseNotes')}
+                                        <ExternalLink size={12} strokeWidth={1.6} />
+                                    </a>
+                                    <a
+                                        href={
+                                            locale === 'en'
+                                                ? `${systemVersionQuery.data.repoUrl}/blob/main/docs/changelog_en.md`
+                                                : systemVersionQuery.data.changelogUrl
+                                        }
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                                    >
+                                        {t('settings.viewChangelog')}
+                                        <ExternalLink size={12} strokeWidth={1.6} />
+                                    </a>
+                                    <a
+                                        href={systemVersionQuery.data.repoUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                                    >
+                                        {t('settings.viewGithub')}
+                                        <ExternalLink size={12} strokeWidth={1.6} />
+                                    </a>
+                                </div>
+
+                                <div
+                                    className={`rounded-[10px] border p-3.5 ${
+                                        systemVersionQuery.data.updateAvailable
+                                            ? 'border-[var(--accent)]/40 bg-[var(--accent)]/5'
+                                            : 'border-[var(--border-hairline)] bg-[var(--bg-raised)]'
+                                    }`}
+                                >
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[12px] font-medium text-[var(--text-primary)]">
+                                            {t('settings.updateCommandTitle')}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                navigator.clipboard?.writeText(
+                                                    DOCKER_UPDATE_COMMANDS
+                                                );
+                                                setCopiedUpdateCmd(true);
+                                                setTimeout(() => setCopiedUpdateCmd(false), 1800);
+                                            }}
+                                            className="flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--accent)]"
+                                        >
+                                            {copiedUpdateCmd ? (
+                                                <Check size={12} strokeWidth={1.6} />
+                                            ) : (
+                                                <Copy size={12} strokeWidth={1.5} />
+                                            )}
+                                            {copiedUpdateCmd ? t('common.copied') : t('common.copy')}
+                                        </button>
+                                    </div>
+                                    <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                                        {t('settings.updateCommandDesc')}
+                                    </p>
+                                    <pre className="font-mono-tabular mt-2.5 overflow-x-auto rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 text-[12px] leading-[1.6] text-[var(--text-primary)]">
+                                        {DOCKER_UPDATE_COMMANDS}
+                                    </pre>
+                                </div>
+                            </div>
+                        ) : (
+                            <p className="mt-3 text-[12px] text-[var(--text-muted)]">
+                                {t('common.loading')}
+                            </p>
+                        )}
+                    </div>
+
                     {/* 워크스페이스 데이터 초기화 */}
                     <form
                         onSubmit={handleResetWorkspace}

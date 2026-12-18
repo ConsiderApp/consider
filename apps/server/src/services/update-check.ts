@@ -1,4 +1,4 @@
-import type { UpdateInfoDto } from '@consider/shared';
+import type { SystemVersionDto, UpdateInfoDto } from '@consider/shared';
 import { config } from '../config.js';
 
 const CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
@@ -12,6 +12,8 @@ interface GitHubReleaseResponse {
 }
 
 let cachedUpdate: UpdateInfoDto | null = null;
+let lastCheckedAt: string | null = null;
+let lastLatestVersion: string | null = null;
 let lastLoggedVersion: string | null = null;
 
 function parseSemverCore(version: string): [number, number, number] | null {
@@ -79,6 +81,13 @@ export async function checkForUpdates(): Promise<UpdateInfoDto | null> {
             return cachedUpdate;
         }
         const payload = (await res.json()) as GitHubReleaseResponse;
+        lastCheckedAt = new Date().toISOString();
+        if (!payload.draft && !payload.prerelease && payload.tag_name) {
+            const parsed = payload.tag_name.trim().replace(/^v/i, '');
+            if (parsed && !parsed.includes('-')) {
+                lastLatestVersion = parsed;
+            }
+        }
         const next = evaluateRelease(config.appVersion, payload);
         cachedUpdate = next;
 
@@ -97,6 +106,20 @@ export async function checkForUpdates(): Promise<UpdateInfoDto | null> {
 
 export function getAvailableUpdate(): UpdateInfoDto | null {
     return cachedUpdate;
+}
+
+export function getSystemVersionStatus(): SystemVersionDto {
+    const repoUrl = `https://github.com/${config.updateRepo}`;
+    return {
+        currentVersion: config.appVersion,
+        latestVersion: cachedUpdate?.latestVersion ?? lastLatestVersion,
+        updateAvailable: Boolean(cachedUpdate),
+        releaseUrl: cachedUpdate?.releaseUrl ?? `${repoUrl}/releases`,
+        changelogUrl: `${repoUrl}/blob/main/CHANGELOG.md`,
+        repoUrl,
+        checkedAt: lastCheckedAt,
+        checkEnabled: config.checkUpdates
+    };
 }
 
 export function startUpdateChecker(): () => void {

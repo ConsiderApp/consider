@@ -49,11 +49,17 @@ export const createAuthTokenSchema = z.object({
     workspaceId: z.string().uuid().optional(),
     targetUserId: z.string().uuid().optional(),
     role: z.enum(['admin', 'member']).default('member'),
-    expiresInHours: z.number().int().min(1).max(24 * 30).default(24 * 7)
+    expiresInHours: z.number().int().min(1).max(24 * 365).default(24 * 7),
+    customCode: z
+        .string()
+        .trim()
+        .regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{2,39}$/)
+        .optional(),
+    maxUses: z.number().int().min(1).max(1000).nullable().optional()
 });
 
 export const acceptInviteSchema = z.object({
-    token: z.string().min(16).max(256),
+    token: z.string().trim().min(3).max(256),
     name: nameField,
     email: emailField,
     password: passwordField
@@ -119,6 +125,32 @@ export interface UpdateInfoDto {
     currentVersion: string;
     latestVersion: string;
     releaseUrl: string;
+}
+
+export interface InviteLinkDto {
+    id: string;
+    code: string | null;
+    url: string | null;
+    role: 'admin' | 'member';
+    maxUses: number | null;
+    useCount: number;
+    remainingUses: number | null;
+    expiresAt: string;
+    isExpired: boolean;
+    isExhausted: boolean;
+    createdByName: string | null;
+    createdAt: string;
+}
+
+export interface SystemVersionDto {
+    currentVersion: string;
+    latestVersion: string | null;
+    updateAvailable: boolean;
+    releaseUrl: string;
+    changelogUrl: string;
+    repoUrl: string;
+    checkedAt: string | null;
+    checkEnabled: boolean;
 }
 
 export const createMessageSchema = z.object({

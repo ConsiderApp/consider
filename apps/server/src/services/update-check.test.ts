@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareSemver, evaluateRelease } from './update-check.js';
+import { compareSemver, evaluateRelease, getSystemVersionStatus } from './update-check.js';
 
 describe('update checker', () => {
     it('compares semantic versions accurately', () => {
@@ -25,5 +25,15 @@ describe('update checker', () => {
         expect(evaluateRelease('0.2.0', { tag_name: 'v0.2.0' })).toBeNull();
         expect(evaluateRelease('0.1.0', { tag_name: 'v0.2.0-rc.1', prerelease: true })).toBeNull();
         expect(evaluateRelease('0.1.0', { tag_name: 'v0.2.0', draft: true })).toBeNull();
+    });
+
+    it('returns system version status with repo, release and changelog links', () => {
+        const status = getSystemVersionStatus();
+        expect(status.currentVersion).toBeTruthy();
+        expect(status.repoUrl).toContain('https://github.com/');
+        expect(status.releaseUrl).toContain('/releases');
+        expect(status.changelogUrl).toContain('CHANGELOG.md');
+        expect(typeof status.updateAvailable).toBe('boolean');
+        expect(typeof status.checkEnabled).toBe('boolean');
     });
 });

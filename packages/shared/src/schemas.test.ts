@@ -6,6 +6,8 @@ import {
     updateDocumentSchema
 } from './documents.js';
 import {
+    acceptInviteSchema,
+    createAuthTokenSchema,
     docLiveUpdateSchema,
     extractEntityLinks,
     extractMentionedUserIds,
@@ -118,5 +120,46 @@ describe('shared schemas & helpers', () => {
         });
         expect(() => updateInstanceSettingsSchema.parse({ maxUploadMb: 0 })).toThrow();
         expect(() => updateInstanceSettingsSchema.parse({ maxUploadMb: 101 })).toThrow();
+    });
+
+    it('validates custom invite link options and short custom slugs on acceptInviteSchema', () => {
+        const parsed = createAuthTokenSchema.parse({
+            kind: 'invite',
+            workspaceId: '11111111-2222-4333-8444-555555555555',
+            role: 'admin',
+            expiresInHours: 24 * 90,
+            customCode: '  team-2026  ',
+            maxUses: null
+        });
+        expect(parsed.customCode).toBe('team-2026');
+        expect(parsed.maxUses).toBeNull();
+        expect(parsed.expiresInHours).toBe(24 * 90);
+
+        expect(() =>
+            createAuthTokenSchema.parse({
+                kind: 'invite',
+                customCode: 'ab'
+            })
+        ).toThrow();
+        expect(() =>
+            createAuthTokenSchema.parse({
+                kind: 'invite',
+                customCode: 'bad code!'
+            })
+        ).toThrow();
+        expect(() =>
+            createAuthTokenSchema.parse({
+                kind: 'invite',
+                maxUses: 0
+            })
+        ).toThrow();
+
+        const accepted = acceptInviteSchema.parse({
+            token: 'team-2026',
+            name: 'New Member',
+            email: 'new@example.com',
+            password: 'strong-password-123'
+        });
+        expect(accepted.token).toBe('team-2026');
     });
 });
