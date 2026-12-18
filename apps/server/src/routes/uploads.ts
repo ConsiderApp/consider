@@ -1,6 +1,7 @@
 import { ERROR_CODES } from '@consider/shared';
 import { and, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { config } from '../config.js';
 import { db } from '../db/client.js';
 import { attachments, instanceSettings, workspaceMembers } from '../db/schema.js';
@@ -17,7 +18,9 @@ import {
     validateUploadedFile
 } from '../services/upload-security.js';
 
-export const workspaceUploadRoutes = new Hono<{ Variables: AuthContextVariables }>();
+export const workspaceUploadRoutes = new Hono<{
+    Variables: AuthContextVariables & { maxUploadMb: number };
+}>();
 
 workspaceUploadRoutes.use(
     '*',
@@ -25,10 +28,8 @@ workspaceUploadRoutes.use(
     requireWorkspaceRole(['owner', 'admin', 'member'], 'ws')
 );
 
-workspaceUploadRoutes.post('/', async (c) => {
-    const workspaceId = c.req.param('ws')!;
-    const user = c.get('user');
-
+// Content-Length 누락·조작(chunked 전송 등)에도 실제 스트림 바이트 수를 추적해 초과 즉시 차단
+workspaceUploadRoutes.use('/', async (c, next) => {
     const [settings] = await db
         .select({ maxUploadMb: instanceSettings.maxUploadMb })
         .from(instanceSettings)
@@ -36,15 +37,28 @@ workspaceUploadRoutes.post('/', async (c) => {
         .limit(1);
     const maxUploadMb = settings?.maxUploadMb ?? config.maxUploadMb;
     const maxBytes = maxUploadMb * 1024 * 1024;
+    c.set('maxUploadMb', maxUploadMb);
 
-    // 멀티파트 본문을 메모리에 적재하기 전에 Content-Length로 초과 용량 조기 차단
-    const contentLength = Number(c.req.header('content-length') ?? 0);
-    if (Number.isFinite(contentLength) && contentLength > maxBytes + 256 * 1024) {
-        throw new AppError(413, ERROR_CODES.UPLOAD_TOO_LARGE, {
-            maxBytes,
-            maxMb: maxUploadMb
-        });
-    }
+    return bodyLimit({
+        maxSize: maxBytes + 256 * 1024,
+        onError: () =>
+            c.json(
+                {
+                    error: {
+                        code: ERROR_CODES.UPLOAD_TOO_LARGE,
+                        details: { maxBytes, maxMb: maxUploadMb }
+                    }
+                },
+                413
+            )
+    })(c, next);
+});
+
+workspaceUploadRoutes.post('/', async (c) => {
+    const workspaceId = c.req.param('ws')!;
+    const user = c.get('user');
+    const maxUploadMb = c.get('maxUploadMb');
+    const maxBytes = maxUploadMb * 1024 * 1024;
 
     const form = await c.req.formData();
     const file = form.get('file');

@@ -89,7 +89,8 @@ authRoutes.post('/login', loginRateLimit, async (c) => {
         .limit(1);
 
     if (!user) {
-        await verifyPassword(body.password, DUMMY_PASSWORD_HASH);
+        // 더미 해시 검증 중 예외가 발생해도 500으로 새지 않고 항상 401 반환
+        await verifyPassword(body.password, DUMMY_PASSWORD_HASH).catch(() => false);
         throw new AppError(401, ERROR_CODES.INVALID_CREDENTIALS);
     }
 
