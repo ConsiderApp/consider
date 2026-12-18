@@ -21,13 +21,24 @@ import {
     type AuthContextVariables
 } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
-import { createRateLimitMiddleware } from '../middleware/rate-limit.js';
+import { createRateLimitMiddleware, MemoryRateLimiter } from '../middleware/rate-limit.js';
 import { getAvailableUpdate } from '../services/update-check.js';
 
 export const authRoutes = new Hono<{ Variables: AuthContextVariables }>();
 
+authRoutes.use('*', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
+});
+
 const loginRateLimit = createRateLimitMiddleware('auth-login', 10, 60_000);
+const loginEmailLimiter = new MemoryRateLimiter(10, 60_000);
 const tokenActionRateLimit = createRateLimitMiddleware('auth-token', 10, 60_000);
+const passwordActionRateLimit = createRateLimitMiddleware('auth-password', 10, 60_000);
+
+// 존재하지 않는 이메일 로그인 시 타이밍 오라클(계정 열거) 방지를 위한 더미 scrypt 해시
+const DUMMY_PASSWORD_HASH =
+    'scrypt:0123456789abcdef0123456789abcdef:' + '0'.repeat(128);
 
 const USER_PUBLIC_COLUMNS = {
     id: users.id,
@@ -67,6 +78,10 @@ async function getUserWorkspaces(userId: string) {
 authRoutes.post('/login', loginRateLimit, async (c) => {
     const body = loginSchema.parse(await c.req.json());
 
+    if (!loginEmailLimiter.consume(body.email)) {
+        throw new AppError(429, ERROR_CODES.RATE_LIMITED);
+    }
+
     const [user] = await db
         .select()
         .from(users)
@@ -74,6 +89,8 @@ authRoutes.post('/login', loginRateLimit, async (c) => {
         .limit(1);
 
     if (!user) {
+        // 더미 해시 검증 중 예외가 발생해도 500으로 새지 않고 항상 401 반환
+        await verifyPassword(body.password, DUMMY_PASSWORD_HASH).catch(() => false);
         throw new AppError(401, ERROR_CODES.INVALID_CREDENTIALS);
     }
 
@@ -138,7 +155,7 @@ authRoutes.patch('/me', requireAuth, async (c) => {
     return c.json({ data: { user: updated! } });
 });
 
-authRoutes.post('/change-password', requireAuth, async (c) => {
+authRoutes.post('/change-password', requireAuth, passwordActionRateLimit, async (c) => {
     const user = c.get('user');
     const currentSessionId = c.get('sessionId');
     const body = changePasswordSchema.parse(await c.req.json());
@@ -218,7 +235,7 @@ authRoutes.post('/tokens', requireAuth, async (c) => {
     );
 });
 
-authRoutes.get('/tokens/:token', async (c) => {
+authRoutes.get('/tokens/:token', tokenActionRateLimit, async (c) => {
     const rawToken = c.req.param('token');
     const tokenHash = hashToken(rawToken);
 

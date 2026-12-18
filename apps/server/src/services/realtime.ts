@@ -13,6 +13,7 @@ const COLLABORATOR_COLORS = [
 ] as const;
 
 const PRESENCE_TTL_MS = 35_000;
+const MAX_SSE_CONNECTIONS_PER_USER = 10;
 
 export function getCollaboratorColor(userId: string): string {
     let hash = 0;
@@ -35,6 +36,20 @@ export class WorkspaceRealtimeHub {
 
     private presenceKey(workspaceId: string, docId: string): string {
         return `${workspaceId}:${docId}`;
+    }
+
+    countUserConnections(workspaceId: string, userId: string): number {
+        const group = this.clients.get(workspaceId);
+        if (!group) return 0;
+        let count = 0;
+        for (const sub of group) {
+            if (sub.userId === userId) count += 1;
+        }
+        return count;
+    }
+
+    canSubscribe(workspaceId: string, userId: string): boolean {
+        return this.countUserConnections(workspaceId, userId) < MAX_SSE_CONNECTIONS_PER_USER;
     }
 
     subscribe(

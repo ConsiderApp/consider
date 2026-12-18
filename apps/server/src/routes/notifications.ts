@@ -45,13 +45,13 @@ notificationRoutes.get('/', async (c) => {
             ? db
                   .select({ id: issues.id, number: issues.number, title: issues.title })
                   .from(issues)
-                  .where(inArray(issues.id, issueIds))
+                  .where(and(eq(issues.workspaceId, workspaceId), inArray(issues.id, issueIds)))
             : Promise.resolve([]),
         docIds.length > 0
             ? db
                   .select({ id: documents.id, title: documents.title })
                   .from(documents)
-                  .where(inArray(documents.id, docIds))
+                  .where(and(eq(documents.workspaceId, workspaceId), inArray(documents.id, docIds)))
             : Promise.resolve([])
     ]);
 

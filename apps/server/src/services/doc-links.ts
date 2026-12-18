@@ -5,6 +5,8 @@ import { entityLinks } from '../db/schema.js';
 
 type DbOrTx = Pick<typeof db, 'delete' | 'insert'>;
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // 문서/이슈 저장 트랜잭션 내에서 ProseMirror JSON 기반 역링크 테이블 동기화
 export async function syncEntityLinks(
     executor: DbOrTx,
@@ -13,7 +15,7 @@ export async function syncEntityLinks(
     sourceId: string,
     contentJson: unknown
 ): Promise<void> {
-    const extracted = extractEntityLinks(contentJson);
+    const extracted = extractEntityLinks(contentJson).filter((link) => UUID_RE.test(link.targetId));
 
     await executor
         .delete(entityLinks)

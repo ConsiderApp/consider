@@ -52,13 +52,19 @@ linksSearchRoutes.get('/links/:type/:id', async (c) => {
             ? db
                   .select({ id: documents.id, title: documents.title })
                   .from(documents)
-                  .where(and(inArray(documents.id, docIds), isNull(documents.deletedAt)))
+                  .where(
+                      and(
+                          eq(documents.workspaceId, workspaceId),
+                          inArray(documents.id, docIds),
+                          isNull(documents.deletedAt)
+                      )
+                  )
             : Promise.resolve([]),
         issueIds.length > 0
             ? db
                   .select({ id: issues.id, number: issues.number, title: issues.title })
                   .from(issues)
-                  .where(inArray(issues.id, issueIds))
+                  .where(and(eq(issues.workspaceId, workspaceId), inArray(issues.id, issueIds)))
             : Promise.resolve([])
     ]);
 

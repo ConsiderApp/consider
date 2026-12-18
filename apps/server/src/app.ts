@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { ERROR_CODES } from '@consider/shared';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { config } from './config.js';
 import { sqlClient } from './db/client.js';
 import { csrfProtection, securityHeaders } from './middleware/csrf.js';
@@ -37,6 +39,18 @@ export function createApp(): Hono {
     }
 
     app.use('/api/v1/*', csrfProtection(allowedOrigins));
+
+    // 대용량 JSON 페이로드로 인한 256MB 힙 OOM DoS 차단 (파일 업로드 경로는 자체 용량 제한 적용)
+    const jsonBodyLimit = bodyLimit({
+        maxSize: 2 * 1024 * 1024,
+        onError: (c) => c.json({ error: { code: ERROR_CODES.VALIDATION } }, 413)
+    });
+    app.use('/api/v1/*', async (c, next) => {
+        if (/^\/api\/v1\/w\/[^/]+\/uploads\/?$/.test(c.req.path)) {
+            return next();
+        }
+        return jsonBodyLimit(c, next);
+    });
 
     app.route('/api/v1/setup', setupRoutes);
     app.route('/api/v1/auth', authRoutes);

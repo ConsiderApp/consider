@@ -20,7 +20,11 @@ realtimeMessageRoutes.use('*', requireAuth, requireWorkspaceRole(['owner', 'admi
 realtimeMessageRoutes.get('/events', (c) => {
     const workspaceId = c.req.param('ws')!;
     const user = c.get('user');
-    const clientId = c.req.query('clientId')?.trim() ?? '';
+    const clientId = (c.req.query('clientId')?.trim() ?? '').slice(0, 64);
+
+    if (!realtimeHub.canSubscribe(workspaceId, user.id)) {
+        throw new AppError(429, ERROR_CODES.RATE_LIMITED);
+    }
 
     c.header('Cache-Control', 'no-cache');
     c.header('X-Accel-Buffering', 'no');

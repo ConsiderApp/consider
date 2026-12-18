@@ -18,7 +18,10 @@ const PendingBlockView = ({ node }: NodeViewProps) => {
         try {
             return katex.renderToString(preview.trim(), {
                 throwOnError: false,
-                displayMode: true
+                displayMode: true,
+                trust: false,
+                maxExpand: 100,
+                maxSize: 10
             });
         } catch {
             return '';

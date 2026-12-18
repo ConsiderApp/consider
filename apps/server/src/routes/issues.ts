@@ -15,12 +15,14 @@ import { Hono } from 'hono';
 import { db } from '../db/client.js';
 import {
     comments,
+    cycles,
     issueActivities,
     issueLabels,
     issues,
     labels,
     notifications,
     users,
+    workspaceMembers,
     workspaces
 } from '../db/schema.js';
 import {
@@ -43,6 +45,39 @@ const EMPTY_DOC: ProseMirrorDoc = {
 
 type IssueRow = typeof issues.$inferSelect;
 type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function assertWorkspaceAssigneeAndCycle(
+    tx: DbTx,
+    workspaceId: string,
+    assigneeId?: string | null,
+    cycleId?: string | null
+): Promise<void> {
+    if (assigneeId) {
+        const [member] = await tx
+            .select({ userId: workspaceMembers.userId })
+            .from(workspaceMembers)
+            .where(
+                and(
+                    eq(workspaceMembers.workspaceId, workspaceId),
+                    eq(workspaceMembers.userId, assigneeId)
+                )
+            )
+            .limit(1);
+        if (!member) {
+            throw new AppError(400, ERROR_CODES.VALIDATION, { field: 'assigneeId' });
+        }
+    }
+    if (cycleId) {
+        const [cycle] = await tx
+            .select({ id: cycles.id })
+            .from(cycles)
+            .where(and(eq(cycles.id, cycleId), eq(cycles.workspaceId, workspaceId)))
+            .limit(1);
+        if (!cycle) {
+            throw new AppError(400, ERROR_CODES.VALIDATION, { field: 'cycleId' });
+        }
+    }
+}
 
 async function attachValidLabels(
     tx: DbTx,
@@ -239,6 +274,7 @@ issueRoutes.post('/', async (c) => {
     const searchText = extractPlainText(descriptionJson);
 
     const createdRow = await db.transaction(async (tx) => {
+        await assertWorkspaceAssigneeAndCycle(tx, workspaceId, body.assigneeId, body.cycleId);
         // 1단계 서브이슈 제약 검증: 부모 이슈가 존재하고 부모 자체가 서브이슈가 아니어야 함
         if (body.parentIssueId) {
             const [parentRow] = await tx
@@ -425,6 +461,13 @@ issueRoutes.patch('/:id', async (c) => {
         if (body.version !== undefined && existing.version !== body.version) {
             throw new AppError(409, ERROR_CODES.CONFLICT, { serverVersion: existing.version });
         }
+
+        await assertWorkspaceAssigneeAndCycle(
+            tx,
+            workspaceId,
+            body.assigneeId !== undefined ? body.assigneeId : undefined,
+            body.cycleId !== undefined ? body.cycleId : undefined
+        );
 
         if (body.parentIssueId !== undefined && body.parentIssueId !== existing.parentIssueId) {
             if (body.parentIssueId === issueId) {

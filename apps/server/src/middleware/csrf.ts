@@ -37,12 +37,29 @@ export function csrfProtection(allowedOrigins: ReadonlySet<string>): MiddlewareH
     };
 }
 
+const CONTENT_SECURITY_POLICY = [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https: http:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "media-src 'self' https: http:",
+    'frame-src https://www.youtube-nocookie.com https://player.vimeo.com',
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'"
+].join('; ');
+
 export function securityHeaders(isHttps: boolean): MiddlewareHandler {
     return async (c, next) => {
         await next();
         c.header('X-Content-Type-Options', 'nosniff');
         c.header('X-Frame-Options', 'DENY');
         c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+        c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+        c.header('Content-Security-Policy', CONTENT_SECURITY_POLICY);
         if (isHttps) {
             c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
         }

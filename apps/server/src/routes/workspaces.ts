@@ -5,7 +5,7 @@ import {
     resetWorkspaceSchema,
     updateWorkspaceSchema
 } from '@consider/shared';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { db } from '../db/client.js';
 import {
@@ -29,10 +29,13 @@ import {
     type AuthContextVariables
 } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
+import { createRateLimitMiddleware } from '../middleware/rate-limit.js';
 import { realtimeHub } from '../services/realtime.js';
 import { deleteUploadedFile } from '../services/storage.js';
 
 export const workspaceRoutes = new Hono<{ Variables: AuthContextVariables }>();
+
+const workspaceResetRateLimit = createRateLimitMiddleware('workspace-reset', 5, 300_000);
 
 workspaceRoutes.use('*', requireAuth);
 
@@ -55,6 +58,21 @@ workspaceRoutes.get('/', async (c) => {
 
 workspaceRoutes.post('/', async (c) => {
     const user = c.get('user');
+    // 일반 멤버가 새 워크스페이스를 생성해 owner 권한을 셀프 획득(권한 상승)하는 경로 차단
+    const [adminMembership] = await db
+        .select({ role: workspaceMembers.role })
+        .from(workspaceMembers)
+        .where(
+            and(
+                eq(workspaceMembers.userId, user.id),
+                inArray(workspaceMembers.role, ['owner', 'admin'])
+            )
+        )
+        .limit(1);
+    if (!adminMembership) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
+
     const body = createWorkspaceSchema.parse(await c.req.json());
     const slug = `${slugifyWorkspace(body.name)}-${Math.random().toString(36).slice(2, 6)}`;
 
@@ -256,7 +274,11 @@ workspaceRoutes.delete(
 );
 
 // 워크스페이스 데이터 초기화 (관리자 전용: 워크스페이스와 멤버는 유지하고 문서·이슈·메시지·첨부파일 등만 초기화)
-workspaceRoutes.post('/:id/reset', requireWorkspaceRole(['owner', 'admin']), async (c) => {
+workspaceRoutes.post(
+    '/:id/reset',
+    requireWorkspaceRole(['owner', 'admin']),
+    workspaceResetRateLimit,
+    async (c) => {
     const workspaceId = c.req.param('id');
     const user = c.get('user');
     const body = resetWorkspaceSchema.parse(await c.req.json());
