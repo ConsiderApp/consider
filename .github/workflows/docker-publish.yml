@@ -62,7 +62,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
 
       - name: Extract changelog section & create release
         env:
@@ -70,10 +70,18 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           VERSION="${TAG#v}"
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+            echo "Invalid semver tag format: $TAG" >&2
+            exit 1
+          fi
+
           extract_section() {
-            awk -v ver="$1" '
-              $0 ~ "^## \\[" ver "\\]" { found=1; print; next }
-              found && /^## \[/ { exit }
+            awk -v header="## [$1]" '
+              index($0, header) == 1 {
+                rest = substr($0, length(header) + 1)
+                if (rest == "" || rest ~ /^[[:space:]]/) { found=1; print; next }
+              }
+              found && index($0, "## [") == 1 { exit }
               found { print }
             ' "$2"
           }
@@ -94,7 +102,7 @@ jobs:
           } > release-notes.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --notes-file release-notes.md
+            gh release edit "$TAG" --title "$TAG" --notes-file release-notes.md
           else
-            gh release create "$TAG" --title "Consider $TAG" --notes-file release-notes.md
+            gh release create "$TAG" --title "$TAG" --notes-file release-notes.md
           fi
