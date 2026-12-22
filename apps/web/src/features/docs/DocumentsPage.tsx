@@ -136,21 +136,48 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
 
     // 카테고리는 parentId === null인 구분용 섹션이고, 실제 문서 페이지는 parentId !== null
     const firstDocPage = useMemo(
-        () => treeItems.find((item) => item.parentId !== null) ?? null,
+        () => treeItems.find((item) => item.parentId !== null && item.access !== 'none') ?? null,
         [treeItems]
     );
 
     const requestedItem = docId ? treeById.get(docId) : undefined;
     const isRequestedCategory = requestedItem?.parentId === null;
+    const isRequestedUnavailable = Boolean(
+        docId &&
+            treeQuery.isSuccess &&
+            (!requestedItem || requestedItem.access === 'none')
+    );
     const activeDocId =
-        docId && !isRequestedCategory ? docId : (firstDocPage?.id ?? null);
+        docId && !isRequestedCategory && !isRequestedUnavailable
+            ? docId
+            : (firstDocPage?.id ?? null);
 
-    // URL에 docId가 없거나 카테고리 ID로 들어온 경우 첫 실제 문서 페이지로 이동
+    // URL에 docId가 없거나 카테고리 ID·권한 회수/삭제된 문서로 들어온 경우 즉시 이동 및 캐시 제거
     useEffect(() => {
+        if (isRequestedUnavailable && docId) {
+            if (controllerDocIdRef.current === docId && controllerRef.current) {
+                controllerRef.current.dispose();
+                controllerRef.current = null;
+                controllerDocIdRef.current = null;
+            }
+            queryClient.removeQueries({ queryKey: ['doc-detail', wsId, docId] });
+            navigate(firstDocPage ? `/documents/${firstDocPage.id}` : '/documents', {
+                replace: true
+            });
+            return;
+        }
         if ((!docId || isRequestedCategory) && firstDocPage) {
             navigate(`/documents/${firstDocPage.id}`, { replace: true });
         }
-    }, [docId, firstDocPage, isRequestedCategory, navigate]);
+    }, [
+        docId,
+        firstDocPage,
+        isRequestedCategory,
+        isRequestedUnavailable,
+        navigate,
+        queryClient,
+        wsId
+    ]);
 
     // 문서 페이지 이동 히스토리 기록
     useEffect(() => {
@@ -171,8 +198,45 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
     const docQuery = useQuery({
         queryKey: ['doc-detail', wsId, activeDocId],
         queryFn: () => apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs/${activeDocId}`),
-        enabled: Boolean(wsId && activeDocId)
+        enabled: Boolean(wsId && activeDocId),
+        retry: (failureCount, err) => {
+            if (err instanceof ApiClientError && (err.status === 403 || err.status === 404)) {
+                return false;
+            }
+            return failureCount < 1;
+        }
     });
+
+    // 열려 있던 문서의 권한이 회수(403)되거나 삭제(404)되면 즉시 캐시 제거 및 화면 전환
+    useEffect(() => {
+        if (!docQuery.isError || !activeDocId) return;
+        const err = docQuery.error;
+        if (err instanceof ApiClientError && (err.status === 403 || err.status === 404)) {
+            if (controllerDocIdRef.current === activeDocId && controllerRef.current) {
+                controllerRef.current.dispose();
+                controllerRef.current = null;
+                controllerDocIdRef.current = null;
+            }
+            queryClient.removeQueries({ queryKey: ['doc-detail', wsId, activeDocId] });
+            void queryClient.invalidateQueries({ queryKey: ['docs-tree', wsId] });
+            const fallback = treeItems.find(
+                (item) =>
+                    item.parentId !== null && item.access !== 'none' && item.id !== activeDocId
+            );
+            navigate(fallback ? `/documents/${fallback.id}` : '/documents', { replace: true });
+        }
+    }, [activeDocId, docQuery.error, docQuery.isError, navigate, queryClient, treeItems, wsId]);
+
+    // 실시간으로 읽기 전용(view)으로 하향된 경우 대기 중인 자동저장 드래프트 폐기
+    useEffect(() => {
+        if (docQuery.data?.access === 'view' && controllerRef.current) {
+            controllerRef.current.reset(docQuery.data.version, {
+                title: docQuery.data.title,
+                contentJson: trimTrailingEmptyBlocksJson(docQuery.data.contentJson)
+            });
+            setSaveState('saved');
+        }
+    }, [docQuery.data?.access, docQuery.data?.contentJson, docQuery.data?.title, docQuery.data?.version]);
 
     useEffect(() => {
         if (!docQuery.data || docQuery.data.id !== activeDocId || !wsId) {
@@ -579,7 +643,9 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
     });
 
     const ensureCategoryId = async (): Promise<string> => {
-        const existingCat = treeItems.find((i) => i.parentId === null);
+        const existingCat = treeItems.find(
+            (i) => i.parentId === null && i.access !== 'view' && i.access !== 'none'
+        );
         if (existingCat) return existingCat.id;
         const newCat = await apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs`, {
             method: 'POST',
@@ -946,7 +1012,13 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                             </div>
                         </div>
                     </div>
-                ) : activeDocId && docQuery.data ? (
+                ) : activeDocId &&
+                  docQuery.data &&
+                  !docQuery.isError &&
+                  docQuery.data.id === activeDocId &&
+                  (!treeQuery.isSuccess ||
+                      (treeById.has(activeDocId) &&
+                          treeById.get(activeDocId)?.access !== 'none')) ? (
                     <>
                         {/* 상단 네비게이터 바: 이전/다음 문서 이동 + 계층 브레드크럼 + 저장 상태 */}
                         <div className="flex h-11 shrink-0 items-center justify-between gap-4 border-b border-[var(--border-hairline)] px-4">
