@@ -1,10 +1,12 @@
-import type {
-    InviteLinkDto,
-    Locale,
-    SessionUserDto,
-    SystemVersionDto,
-    WorkspaceMemberDto,
-    WorkspaceSummaryDto
+import {
+    DEFAULT_MEMBER_PERMISSIONS,
+    type InviteLinkDto,
+    type Locale,
+    type MemberPermissions,
+    type SessionUserDto,
+    type SystemVersionDto,
+    type WorkspaceMemberDto,
+    type WorkspaceSummaryDto
 } from '@consider/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -16,6 +18,7 @@ import {
     Link2,
     RefreshCw,
     RotateCcw,
+    Shield,
     Tag,
     Trash2,
     UserPlus
@@ -96,6 +99,9 @@ const SettingsPage = ({
     const [copiedUpdateCmd, setCopiedUpdateCmd] = useState(false);
     const [versionError, setVersionError] = useState<string | null>(null);
     const [resetNotice, setResetNotice] = useState<string | null>(null);
+    const [editingPermUserId, setEditingPermUserId] = useState<string | null>(null);
+    const [permDraft, setPermDraft] = useState<MemberPermissions>(DEFAULT_MEMBER_PERMISSIONS);
+    const [permNotice, setPermNotice] = useState<string | null>(null);
 
     // Admin reset forms
     const [wsConfirmName, setWsConfirmName] = useState('');
@@ -190,6 +196,22 @@ const SettingsPage = ({
             ),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['workspace-members', workspace?.id] });
+        }
+    });
+
+    const updateMemberPermsMutation = useMutation({
+        mutationFn: (vars: { userId: string; permissions: MemberPermissions }) =>
+            apiRequest<{ userId: string; permissions: MemberPermissions }>(
+                `/api/v1/workspaces/${workspace!.id}/members/${vars.userId}/permissions`,
+                {
+                    method: 'PATCH',
+                    body: JSON.stringify(vars.permissions)
+                }
+            ),
+        onSuccess: () => {
+            setPermNotice(t('settings.permSaved'));
+            setEditingPermUserId(null);
+            void queryClient.invalidateQueries({ queryKey: ['workspace-members', workspace?.id] });
         }
     });
 
@@ -988,54 +1010,229 @@ const SettingsPage = ({
                     ) : null}
 
                     <div className="overflow-hidden rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                        <div className="border-b border-[var(--border-hairline)] px-4 py-3 text-[13px] font-medium text-[var(--text-primary)]">
-                            {t('settings.membersTitle')}
+                        <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-3">
+                            <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                                {t('settings.membersTitle')}
+                            </span>
+                            {permNotice ? (
+                                <span className="text-[12px] text-[var(--positive)]">
+                                    {permNotice}
+                                </span>
+                            ) : null}
                         </div>
                         <div className="divide-y divide-[var(--border-hairline)]">
-                            {(membersQuery.data ?? []).map((member) => (
-                                <div
-                                    key={member.userId}
-                                    className="flex items-center justify-between gap-4 px-4 py-3"
-                                >
-                                    <div className="min-w-0">
-                                        <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">
-                                            {member.name}
+                            {(membersQuery.data ?? []).map((member) => {
+                                const isEditingPerms = editingPermUserId === member.userId;
+                                return (
+                                    <div key={member.userId} className="px-4 py-3">
+                                        <div className="flex items-center justify-between gap-4">
+                                            <div className="min-w-0">
+                                                <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                                                    {member.name}
+                                                </div>
+                                                <div className="truncate text-[12px] text-[var(--text-muted)]">
+                                                    {member.email} · {formatDate(member.joinedAt)}
+                                                </div>
+                                            </div>
+                                            <div className="flex items-center gap-2">
+                                                <span className="font-mono-tabular rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                                                    {member.role}
+                                                </span>
+                                                {isAdmin && member.role === 'member' ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setPermNotice(null);
+                                                            if (isEditingPerms) {
+                                                                setEditingPermUserId(null);
+                                                            } else {
+                                                                setEditingPermUserId(member.userId);
+                                                                setPermDraft(
+                                                                    member.permissions ?? {
+                                                                        ...DEFAULT_MEMBER_PERMISSIONS
+                                                                    }
+                                                                );
+                                                            }
+                                                        }}
+                                                        title={t('settings.memberPermissions')}
+                                                        className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] ${
+                                                            isEditingPerms
+                                                                ? 'bg-[var(--bg-raised)] text-[var(--accent)]'
+                                                                : 'text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]'
+                                                        }`}
+                                                    >
+                                                        <Shield size={15} strokeWidth={1.5} />
+                                                    </button>
+                                                ) : null}
+                                                {isAdmin && member.role !== 'owner' ? (
+                                                    <>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                handleResetMemberPassword(
+                                                                    member.userId
+                                                                )
+                                                            }
+                                                            title={t('settings.resetLink')}
+                                                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                                                        >
+                                                            <KeyRound size={15} strokeWidth={1.5} />
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                removeMemberMutation.mutate(
+                                                                    member.userId
+                                                                )
+                                                            }
+                                                            title={t('common.remove')}
+                                                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--negative)]"
+                                                        >
+                                                            <Trash2 size={15} strokeWidth={1.5} />
+                                                        </button>
+                                                    </>
+                                                ) : null}
+                                            </div>
                                         </div>
-                                        <div className="truncate text-[12px] text-[var(--text-muted)]">
-                                            {member.email} · {formatDate(member.joinedAt)}
-                                        </div>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <span className="font-mono-tabular rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                                            {member.role}
-                                        </span>
-                                        {isAdmin && member.role !== 'owner' ? (
-                                            <>
-                                                <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                        handleResetMemberPassword(member.userId)
-                                                    }
-                                                    title={t('settings.resetLink')}
-                                                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                                                >
-                                                    <KeyRound size={15} strokeWidth={1.5} />
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() =>
-                                                        removeMemberMutation.mutate(member.userId)
-                                                    }
-                                                    title={t('common.remove')}
-                                                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--negative)]"
-                                                >
-                                                    <Trash2 size={15} strokeWidth={1.5} />
-                                                </button>
-                                            </>
+
+                                        {isEditingPerms ? (
+                                            <div className="mt-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-raised)]/60 p-3.5">
+                                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                                    <span className="text-[12px] font-medium text-[var(--text-primary)]">
+                                                        {t('settings.memberPermissions')}
+                                                    </span>
+                                                    <div className="flex items-center gap-1.5">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setPermDraft({
+                                                                    ...DEFAULT_MEMBER_PERMISSIONS
+                                                                })
+                                                            }
+                                                            className="h-6 cursor-pointer rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                                        >
+                                                            {t('settings.permPresetAll')}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setPermDraft({
+                                                                    docView: true,
+                                                                    docCreate: false,
+                                                                    docEdit: false,
+                                                                    docDelete: false,
+                                                                    issueView: true,
+                                                                    issueCreate: false,
+                                                                    issueEdit: false,
+                                                                    issueDelete: false
+                                                                })
+                                                            }
+                                                            className="h-6 cursor-pointer rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                                        >
+                                                            {t('settings.permPresetReadOnly')}
+                                                        </button>
+                                                    </div>
+                                                </div>
+
+                                                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                                    <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3">
+                                                        <div className="mb-2 text-[12px] font-medium text-[var(--text-secondary)]">
+                                                            {t('settings.permDocsGroup')}
+                                                        </div>
+                                                        <div className="grid grid-cols-2 gap-2 text-[12px] text-[var(--text-primary)]">
+                                                            {(
+                                                                [
+                                                                    ['docView', 'permView'],
+                                                                    ['docCreate', 'permCreate'],
+                                                                    ['docEdit', 'permEdit'],
+                                                                    ['docDelete', 'permDelete']
+                                                                ] as const
+                                                            ).map(([key, labelKey]) => (
+                                                                <label
+                                                                    key={key}
+                                                                    className="flex cursor-pointer items-center gap-1.5"
+                                                                >
+                                                                    <input
+                                                                        type="checkbox"
+                                                                        checked={permDraft[key]}
+                                                                        onChange={(e) =>
+                                                                            setPermDraft((p) => ({
+                                                                                ...p,
+                                                                                [key]: e.target
+                                                                                    .checked
+                                                                            }))
+                                                                        }
+                                                                    />
+                                                                    {t(`settings.${labelKey}`)}
+                                                                </label>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3">
+                                                        <div className="mb-2 text-[12px] font-medium text-[var(--text-secondary)]">
+                                                            {t('settings.permIssuesGroup')}
+                                                        </div>
+                                                        <div className="grid grid-cols-2 gap-2 text-[12px] text-[var(--text-primary)]">
+                                                            {(
+                                                                [
+                                                                    ['issueView', 'permView'],
+                                                                    ['issueCreate', 'permCreate'],
+                                                                    ['issueEdit', 'permEdit'],
+                                                                    ['issueDelete', 'permDelete']
+                                                                ] as const
+                                                            ).map(([key, labelKey]) => (
+                                                                <label
+                                                                    key={key}
+                                                                    className="flex cursor-pointer items-center gap-1.5"
+                                                                >
+                                                                    <input
+                                                                        type="checkbox"
+                                                                        checked={permDraft[key]}
+                                                                        onChange={(e) =>
+                                                                            setPermDraft((p) => ({
+                                                                                ...p,
+                                                                                [key]: e.target
+                                                                                    .checked
+                                                                            }))
+                                                                        }
+                                                                    />
+                                                                    {t(`settings.${labelKey}`)}
+                                                                </label>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                <div className="mt-3 flex justify-end gap-2">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setEditingPermUserId(null)}
+                                                        className="h-7 cursor-pointer rounded-[6px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                                    >
+                                                        {t('common.cancel')}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={
+                                                            updateMemberPermsMutation.isPending
+                                                        }
+                                                        onClick={() =>
+                                                            updateMemberPermsMutation.mutate({
+                                                                userId: member.userId,
+                                                                permissions: permDraft
+                                                            })
+                                                        }
+                                                        className="h-7 cursor-pointer rounded-[6px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-fg)] hover:opacity-90 disabled:opacity-50"
+                                                    >
+                                                        {t('common.save')}
+                                                    </button>
+                                                </div>
+                                            </div>
                                         ) : null}
                                     </div>
-                                </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     </div>
                 </div>

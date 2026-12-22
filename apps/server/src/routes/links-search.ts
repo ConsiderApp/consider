@@ -9,6 +9,10 @@ import {
     type AuthContextVariables
 } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
+import {
+    hasAtLeastAccess,
+    loadWorkspaceDocumentAccess
+} from '../services/document-permissions.js';
 
 export const linksSearchRoutes = new Hono<{ Variables: AuthContextVariables }>();
 
@@ -19,9 +23,24 @@ linksSearchRoutes.get('/links/:type/:id', async (c) => {
     const workspaceId = c.req.param('ws')!;
     const targetType = c.req.param('type');
     const targetId = c.req.param('id');
+    const user = c.get('user');
+    const role = c.get('workspaceRole')!;
+    const perms = c.get('workspacePermissions')!;
 
     if (targetType !== 'doc' && targetType !== 'issue') {
         throw new AppError(400, ERROR_CODES.VALIDATION);
+    }
+
+    if (targetType === 'doc' && !perms.docView) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
+    if (targetType === 'issue' && !perms.issueView) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
+
+    const acl = await loadWorkspaceDocumentAccess(workspaceId, user.id, role);
+    if (targetType === 'doc' && !hasAtLeastAccess(acl.getAccess(targetId), 'view')) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
     }
 
     const linkRows = await db
@@ -76,7 +95,7 @@ linksSearchRoutes.get('/links/:type/:id', async (c) => {
     for (const link of linkRows) {
         if (link.sourceType === 'doc') {
             const doc = docMap.get(link.sourceId);
-            if (doc) {
+            if (doc && perms.docView && hasAtLeastAccess(acl.getAccess(doc.id), 'view')) {
                 backlinks.push({
                     sourceType: 'doc',
                     sourceId: doc.id,
@@ -85,7 +104,7 @@ linksSearchRoutes.get('/links/:type/:id', async (c) => {
                     linkKind: link.linkKind as BacklinkItemDto['linkKind']
                 });
             }
-        } else {
+        } else if (perms.issueView) {
             const issue = issueMap.get(link.sourceId);
             if (issue) {
                 backlinks.push({
@@ -105,22 +124,31 @@ linksSearchRoutes.get('/links/:type/:id', async (c) => {
 // 문서 + 이슈 통합 검색 (pg_trgm GIN 인덱스 활용, Cmd+K 및 #/@ 멘션 공용)
 linksSearchRoutes.get('/search', async (c) => {
     const workspaceId = c.req.param('ws')!;
+    const user = c.get('user');
+    const role = c.get('workspaceRole')!;
+    const perms = c.get('workspacePermissions')!;
     const q = c.req.query('q')?.trim() ?? '';
     const typeFilter = c.req.query('type');
 
-    const [ws] = await db
-        .select({ issuePrefix: workspaces.issuePrefix })
-        .from(workspaces)
-        .where(eq(workspaces.id, workspaceId))
-        .limit(1);
+    const includeDocs = perms.docView && typeFilter !== 'issue' && typeFilter !== 'user';
+    const includeIssues =
+        perms.issueView && typeFilter !== 'doc' && typeFilter !== 'user' && typeFilter !== 'mention';
+    const includeUsers = typeFilter === 'user' || typeFilter === 'mention';
+
+    const [[ws], acl] = await Promise.all([
+        db
+            .select({ issuePrefix: workspaces.issuePrefix })
+            .from(workspaces)
+            .where(eq(workspaces.id, workspaceId))
+            .limit(1),
+        includeDocs
+            ? loadWorkspaceDocumentAccess(workspaceId, user.id, role)
+            : Promise.resolve(null)
+    ]);
     const prefix = ws?.issuePrefix ?? 'CON';
 
     const like = `%${q}%`;
     const numMatch = /(\d+)$/.exec(q);
-
-    const includeDocs = typeFilter !== 'issue' && typeFilter !== 'user';
-    const includeIssues = typeFilter !== 'doc' && typeFilter !== 'user' && typeFilter !== 'mention';
-    const includeUsers = typeFilter === 'user' || typeFilter === 'mention';
 
     const [docRows, issueRows, memberRows] = await Promise.all([
         !includeDocs
@@ -210,14 +238,16 @@ linksSearchRoutes.get('/search', async (c) => {
             status: i.status as IssueStatus,
             updatedAt: i.updatedAt.toISOString()
         })),
-        ...docRows.map((d) => ({
-            entityType: 'doc' as const,
-            id: d.id,
-            title: d.title || 'Untitled',
-            key: null,
-            status: null,
-            updatedAt: d.updatedAt.toISOString()
-        }))
+        ...docRows
+            .filter((d) => !acl || hasAtLeastAccess(acl.getAccess(d.id), 'view'))
+            .map((d) => ({
+                entityType: 'doc' as const,
+                id: d.id,
+                title: d.title || 'Untitled',
+                key: null,
+                status: null,
+                updatedAt: d.updatedAt.toISOString()
+            }))
     ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
     const hits = [...userHits, ...contentHits];

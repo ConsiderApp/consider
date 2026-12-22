@@ -15,6 +15,9 @@ cycleRoutes.use('*', requireAuth, requireWorkspaceRole(['owner', 'admin', 'membe
 
 cycleRoutes.get('/', async (c) => {
     const workspaceId = c.req.param('ws')!;
+    if (!c.get('workspacePermissions')?.issueView) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const [cycleRows, issueRows] = await Promise.all([
         db
             .select()
@@ -57,6 +60,9 @@ cycleRoutes.get('/', async (c) => {
 
 cycleRoutes.post('/', async (c) => {
     const workspaceId = c.req.param('ws')!;
+    if (!c.get('workspacePermissions')?.issueEdit) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const body = createCycleSchema.parse(await c.req.json());
 
     const [created] = await db
@@ -86,6 +92,9 @@ cycleRoutes.post('/', async (c) => {
 
 cycleRoutes.delete('/:id', async (c) => {
     const workspaceId = c.req.param('ws')!;
+    if (!c.get('workspacePermissions')?.issueEdit) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const id = c.req.param('id');
     await db.delete(cycles).where(and(eq(cycles.id, id), eq(cycles.workspaceId, workspaceId)));
     return c.json({ data: { ok: true } });
@@ -96,6 +105,9 @@ labelRoutes.use('*', requireAuth, requireWorkspaceRole(['owner', 'admin', 'membe
 
 labelRoutes.get('/', async (c) => {
     const workspaceId = c.req.param('ws')!;
+    if (!c.get('workspacePermissions')?.issueView) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const rows = await db
         .select({ id: labels.id, name: labels.name, color: labels.color })
         .from(labels)
@@ -106,6 +118,9 @@ labelRoutes.get('/', async (c) => {
 
 labelRoutes.post('/', async (c) => {
     const workspaceId = c.req.param('ws')!;
+    if (!c.get('workspacePermissions')?.issueEdit) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const body = createLabelSchema.parse(await c.req.json());
 
     const [existing] = await db
@@ -128,6 +143,9 @@ labelRoutes.post('/', async (c) => {
 
 labelRoutes.delete('/:id', async (c) => {
     const workspaceId = c.req.param('ws')!;
+    if (!c.get('workspacePermissions')?.issueEdit) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const id = c.req.param('id');
     await db.delete(labels).where(and(eq(labels.id, id), eq(labels.workspaceId, workspaceId)));
     return c.json({ data: { ok: true } });

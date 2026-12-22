@@ -19,3 +19,9 @@ export type IssuePriority = (typeof ISSUE_PRIORITIES)[number];
 
 export const AUTH_TOKEN_KINDS = ['invite', 'password_reset'] as const;
 export type AuthTokenKind = (typeof AUTH_TOKEN_KINDS)[number];
+
+export const DOCUMENT_ACCESS_LEVELS = ['none', 'view', 'edit', 'manage'] as const;
+export type DocumentAccessLevel = (typeof DOCUMENT_ACCESS_LEVELS)[number];
+
+export const DOCUMENT_DEFAULT_ACCESS_LEVELS = ['inherit', 'edit', 'view', 'none'] as const;
+export type DocumentDefaultAccess = (typeof DOCUMENT_DEFAULT_ACCESS_LEVELS)[number];

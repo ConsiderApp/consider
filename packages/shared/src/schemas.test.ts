@@ -8,11 +8,13 @@ import {
 import {
     acceptInviteSchema,
     createAuthTokenSchema,
+    DEFAULT_MEMBER_PERMISSIONS,
     docLiveUpdateSchema,
     extractEntityLinks,
     extractMentionedUserIds,
     factoryResetSchema,
     resetWorkspaceSchema,
+    resolveMemberPermissions,
     setupInitSchema,
     updateInstanceSettingsSchema
 } from './schemas.js';
@@ -161,5 +163,22 @@ describe('shared schemas & helpers', () => {
             password: 'strong-password-123'
         });
         expect(accepted.token).toBe('team-2026');
+    });
+
+    it('resolves workspace member permissions with admin full-access override', () => {
+        expect(resolveMemberPermissions('owner', { docView: false, issueView: false })).toEqual(
+            DEFAULT_MEMBER_PERMISSIONS
+        );
+        expect(resolveMemberPermissions('admin', { docEdit: false })).toEqual(
+            DEFAULT_MEMBER_PERMISSIONS
+        );
+        expect(resolveMemberPermissions('member', { docCreate: false, issueDelete: false })).toEqual(
+            {
+                ...DEFAULT_MEMBER_PERMISSIONS,
+                docCreate: false,
+                issueDelete: false
+            }
+        );
+        expect(resolveMemberPermissions('member', null)).toEqual(DEFAULT_MEMBER_PERMISSIONS);
     });
 });

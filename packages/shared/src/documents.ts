@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+    DOCUMENT_ACCESS_LEVELS,
+    DOCUMENT_DEFAULT_ACCESS_LEVELS,
+    type DocumentAccessLevel,
+    type DocumentDefaultAccess
+} from './constants.js';
 
 export const proseMirrorDocSchema = z
     .object({
@@ -40,6 +46,30 @@ export const importMarkdownSchema = z.object({
     markdown: z.string().max(500_000)
 });
 
+export const updateDocumentPermissionsSchema = z.object({
+    defaultAccess: z.enum(DOCUMENT_DEFAULT_ACCESS_LEVELS),
+    overrides: z
+        .array(
+            z.object({
+                userId: z.string().uuid(),
+                access: z.enum(DOCUMENT_ACCESS_LEVELS)
+            })
+        )
+        .max(200)
+});
+
+export interface DocumentPermissionOverrideDto {
+    userId: string;
+    access: DocumentAccessLevel;
+}
+
+export interface DocumentPermissionsDto {
+    documentId: string;
+    parentId: string | null;
+    defaultAccess: DocumentDefaultAccess;
+    overrides: DocumentPermissionOverrideDto[];
+}
+
 export interface DocumentTreeItemDto {
     id: string;
     workspaceId: string;
@@ -49,6 +79,9 @@ export interface DocumentTreeItemDto {
     position: number;
     version: number;
     updatedAt: string;
+    access?: DocumentAccessLevel;
+    defaultAccess?: DocumentDefaultAccess;
+    isRestricted?: boolean;
 }
 
 export interface DocumentDetailDto extends DocumentTreeItemDto {

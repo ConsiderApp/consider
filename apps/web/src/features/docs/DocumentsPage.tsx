@@ -1,4 +1,5 @@
 import {
+    DEFAULT_MEMBER_PERMISSIONS,
     prosemirrorToMarkdown,
     type DocPresenceUserDto,
     type DocumentDetailDto,
@@ -17,6 +18,7 @@ import {
     Download,
     FileText,
     History,
+    Lock,
     Plus,
     RefreshCw,
     RotateCcw,
@@ -37,6 +39,7 @@ import {
     type AutosaveStatus
 } from './autosaveController.js';
 import DocumentOutline from './DocumentOutline.js';
+import DocumentPermissionsModal from './DocumentPermissionsModal.js';
 import DocumentTree from './DocumentTree.js';
 import VersionHistoryPanel from './VersionHistoryPanel.js';
 
@@ -63,8 +66,10 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
     const queryClient = useQueryClient();
 
     const wsId = workspace?.id ?? '';
+    const wsPerms = workspace?.permissions ?? DEFAULT_MEMBER_PERMISSIONS;
     const [showTrash, setShowTrash] = useState(false);
     const [showHistory, setShowHistory] = useState(false);
+    const [permissionsTarget, setPermissionsTarget] = useState<DocumentTreeItemDto | null>(null);
     const [restoreError, setRestoreError] = useState<string | null>(null);
     const [autoRenameId, setAutoRenameId] = useState<string | null>(null);
     const [title, setTitle] = useState('');
@@ -116,13 +121,13 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
     const treeQuery = useQuery({
         queryKey: ['docs-tree', wsId],
         queryFn: () => apiRequest<DocumentTreeItemDto[]>(`/api/v1/w/${wsId}/docs/tree`),
-        enabled: Boolean(wsId)
+        enabled: Boolean(wsId) && wsPerms.docView
     });
 
     const trashQuery = useQuery({
         queryKey: ['docs-trash', wsId],
         queryFn: () => apiRequest<TrashDocumentDto[]>(`/api/v1/w/${wsId}/docs/trash`),
-        enabled: Boolean(wsId) && showTrash
+        enabled: Boolean(wsId) && showTrash && wsPerms.docView
     });
 
     const treeItems = useMemo(() => treeQuery.data ?? [], [treeQuery.data]);
@@ -133,21 +138,48 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
 
     // 카테고리는 parentId === null인 구분용 섹션이고, 실제 문서 페이지는 parentId !== null
     const firstDocPage = useMemo(
-        () => treeItems.find((item) => item.parentId !== null) ?? null,
+        () => treeItems.find((item) => item.parentId !== null && item.access !== 'none') ?? null,
         [treeItems]
     );
 
     const requestedItem = docId ? treeById.get(docId) : undefined;
     const isRequestedCategory = requestedItem?.parentId === null;
+    const isRequestedUnavailable = Boolean(
+        docId &&
+            treeQuery.isSuccess &&
+            (!requestedItem || requestedItem.access === 'none')
+    );
     const activeDocId =
-        docId && !isRequestedCategory ? docId : (firstDocPage?.id ?? null);
+        docId && !isRequestedCategory && !isRequestedUnavailable
+            ? docId
+            : (firstDocPage?.id ?? null);
 
-    // URL에 docId가 없거나 카테고리 ID로 들어온 경우 첫 실제 문서 페이지로 이동
+    // URL에 docId가 없거나 카테고리 ID·권한 회수/삭제된 문서로 들어온 경우 즉시 이동 및 캐시 제거
     useEffect(() => {
+        if (isRequestedUnavailable && docId) {
+            if (controllerDocIdRef.current === docId && controllerRef.current) {
+                controllerRef.current.dispose();
+                controllerRef.current = null;
+                controllerDocIdRef.current = null;
+            }
+            queryClient.removeQueries({ queryKey: ['doc-detail', wsId, docId] });
+            navigate(firstDocPage ? `/documents/${firstDocPage.id}` : '/documents', {
+                replace: true
+            });
+            return;
+        }
         if ((!docId || isRequestedCategory) && firstDocPage) {
             navigate(`/documents/${firstDocPage.id}`, { replace: true });
         }
-    }, [docId, firstDocPage, isRequestedCategory, navigate]);
+    }, [
+        docId,
+        firstDocPage,
+        isRequestedCategory,
+        isRequestedUnavailable,
+        navigate,
+        queryClient,
+        wsId
+    ]);
 
     // 문서 페이지 이동 히스토리 기록
     useEffect(() => {
@@ -168,8 +200,45 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
     const docQuery = useQuery({
         queryKey: ['doc-detail', wsId, activeDocId],
         queryFn: () => apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs/${activeDocId}`),
-        enabled: Boolean(wsId && activeDocId)
+        enabled: Boolean(wsId && activeDocId),
+        retry: (failureCount, err) => {
+            if (err instanceof ApiClientError && (err.status === 403 || err.status === 404)) {
+                return false;
+            }
+            return failureCount < 1;
+        }
     });
+
+    // 열려 있던 문서의 권한이 회수(403)되거나 삭제(404)되면 즉시 캐시 제거 및 화면 전환
+    useEffect(() => {
+        if (!docQuery.isError || !activeDocId) return;
+        const err = docQuery.error;
+        if (err instanceof ApiClientError && (err.status === 403 || err.status === 404)) {
+            if (controllerDocIdRef.current === activeDocId && controllerRef.current) {
+                controllerRef.current.dispose();
+                controllerRef.current = null;
+                controllerDocIdRef.current = null;
+            }
+            queryClient.removeQueries({ queryKey: ['doc-detail', wsId, activeDocId] });
+            void queryClient.invalidateQueries({ queryKey: ['docs-tree', wsId] });
+            const fallback = treeItems.find(
+                (item) =>
+                    item.parentId !== null && item.access !== 'none' && item.id !== activeDocId
+            );
+            navigate(fallback ? `/documents/${fallback.id}` : '/documents', { replace: true });
+        }
+    }, [activeDocId, docQuery.error, docQuery.isError, navigate, queryClient, treeItems, wsId]);
+
+    // 실시간으로 읽기 전용(view)으로 하향된 경우 대기 중인 자동저장 드래프트 폐기
+    useEffect(() => {
+        if (docQuery.data?.access === 'view' && controllerRef.current) {
+            controllerRef.current.reset(docQuery.data.version, {
+                title: docQuery.data.title,
+                contentJson: trimTrailingEmptyBlocksJson(docQuery.data.contentJson)
+            });
+            setSaveState('saved');
+        }
+    }, [docQuery.data?.access, docQuery.data?.contentJson, docQuery.data?.title, docQuery.data?.version]);
 
     useEffect(() => {
         if (!docQuery.data || docQuery.data.id !== activeDocId || !wsId) {
@@ -576,7 +645,9 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
     });
 
     const ensureCategoryId = async (): Promise<string> => {
-        const existingCat = treeItems.find((i) => i.parentId === null);
+        const existingCat = treeItems.find(
+            (i) => i.parentId === null && i.access !== 'view' && i.access !== 'none'
+        );
         if (existingCat) return existingCat.id;
         const newCat = await apiRequest<DocumentDetailDto>(`/api/v1/w/${wsId}/docs`, {
             method: 'POST',
@@ -800,6 +871,19 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
         return null;
     }
 
+    if (!wsPerms.docView) {
+        return (
+            <section className="flex min-w-0 flex-1 flex-col items-center justify-center rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-6 text-center">
+                <div className="flex h-10 w-10 items-center justify-center rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]">
+                    <Lock size={18} strokeWidth={1.5} />
+                </div>
+                <p className="mt-3 text-[13px] text-[var(--text-secondary)]">
+                    {t('settings.noPermissionDocs')}
+                </p>
+            </section>
+        );
+    }
+
     return (
         <>
             {/* 2열: 카테고리 그룹형 문서 패널 (좌우 리사이즈 가능) */}
@@ -811,33 +895,35 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                     <span className="text-[14px] font-medium text-[var(--text-primary)]">
                         {t('pages.documentsTitle')}
                     </span>
-                    <div className="flex items-center gap-0.5">
-                        <button
-                            type="button"
-                            onClick={() => mdInputRef.current?.click()}
-                            title={t('docs.importMd')}
-                            aria-label={t('docs.importMd')}
-                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                        >
-                            <Upload size={14} strokeWidth={1.5} />
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => createCategoryMutation.mutate()}
-                            title={t('docs.newCategory')}
-                            aria-label={t('docs.newCategory')}
-                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                        >
-                            <Plus size={16} strokeWidth={1.5} />
-                        </button>
-                        <input
-                            ref={mdInputRef}
-                            type="file"
-                            accept=".md,.markdown,.txt,text/markdown,text/plain"
-                            onChange={handleImportMarkdownFile}
-                            className="hidden"
-                        />
-                    </div>
+                    {wsPerms.docCreate ? (
+                        <div className="flex items-center gap-0.5">
+                            <button
+                                type="button"
+                                onClick={() => mdInputRef.current?.click()}
+                                title={t('docs.importMd')}
+                                aria-label={t('docs.importMd')}
+                                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                            >
+                                <Upload size={14} strokeWidth={1.5} />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => createCategoryMutation.mutate()}
+                                title={t('docs.newCategory')}
+                                aria-label={t('docs.newCategory')}
+                                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                            >
+                                <Plus size={16} strokeWidth={1.5} />
+                            </button>
+                            <input
+                                ref={mdInputRef}
+                                type="file"
+                                accept=".md,.markdown,.txt,text/markdown,text/plain"
+                                onChange={handleImportMarkdownFile}
+                                className="hidden"
+                            />
+                        </div>
+                    ) : null}
                 </div>
 
                 <div className="flex-1 overflow-x-hidden overflow-y-auto px-3 py-4">
@@ -860,6 +946,7 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                         onMove={(id, parentId, position) =>
                             moveDocMutation.mutate({ docId: id, parentId, position })
                         }
+                        onOpenPermissions={(doc) => setPermissionsTarget(doc)}
                     />
                 </div>
 
@@ -942,7 +1029,13 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                             </div>
                         </div>
                     </div>
-                ) : activeDocId && docQuery.data ? (
+                ) : activeDocId &&
+                  docQuery.data &&
+                  !docQuery.isError &&
+                  docQuery.data.id === activeDocId &&
+                  (!treeQuery.isSuccess ||
+                      (treeById.has(activeDocId) &&
+                          treeById.get(activeDocId)?.access !== 'none')) ? (
                     <>
                         {/* 상단 네비게이터 바: 이전/다음 문서 이동 + 계층 브레드크럼 + 저장 상태 */}
                         <div className="flex h-11 shrink-0 items-center justify-between gap-4 border-b border-[var(--border-hairline)] px-4">
@@ -1056,7 +1149,12 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                                     </>
                                 ) : null}
                                 <span className="font-mono-tabular">r{version}</span>
-                                {saveState === 'error' ? (
+                                {docQuery.data.access === 'view' ? (
+                                    <span className="inline-flex h-6 items-center gap-1 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 text-[11px] font-medium text-[var(--text-secondary)]">
+                                        <Lock size={11} strokeWidth={1.6} />
+                                        {t('docs.readOnlyBadge')}
+                                    </span>
+                                ) : saveState === 'error' ? (
                                     <button
                                         type="button"
                                         onClick={() => void controllerRef.current?.retryNow()}
@@ -1085,6 +1183,35 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                                     </span>
                                 )}
                                 <div className="mx-0.5 h-3.5 w-px bg-[var(--border-hairline)]" />
+                                {docQuery.data.access === 'manage' ? (
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setPermissionsTarget({
+                                                id: docQuery.data.id,
+                                                workspaceId: docQuery.data.workspaceId,
+                                                parentId: docQuery.data.parentId,
+                                                title: title || docQuery.data.title,
+                                                icon: docQuery.data.icon,
+                                                position: docQuery.data.position,
+                                                version: docQuery.data.version,
+                                                updatedAt: docQuery.data.updatedAt,
+                                                access: docQuery.data.access,
+                                                defaultAccess: docQuery.data.defaultAccess,
+                                                isRestricted: docQuery.data.isRestricted
+                                            })
+                                        }
+                                        title={t('docs.permissions')}
+                                        aria-label={t('docs.permissions')}
+                                        className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] ${
+                                            docQuery.data.isRestricted
+                                                ? 'text-[var(--accent)] hover:bg-[var(--bg-raised)]'
+                                                : 'text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]'
+                                        }`}
+                                    >
+                                        <Lock size={14} strokeWidth={1.5} />
+                                    </button>
+                                ) : null}
                                 <button
                                     type="button"
                                     onClick={() => setShowHistory((v) => !v)}
@@ -1107,15 +1234,17 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                                 >
                                     <Download size={14} strokeWidth={1.5} />
                                 </a>
-                                <button
-                                    type="button"
-                                    onClick={() => deleteDocMutation.mutate({ id: activeDocId })}
-                                    title={t('docs.moveToTrash')}
-                                    aria-label={t('docs.moveToTrash')}
-                                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--negative)]"
-                                >
-                                    <Trash2 size={14} strokeWidth={1.5} />
-                                </button>
+                                {docQuery.data.access !== 'view' && wsPerms.docDelete ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => deleteDocMutation.mutate({ id: activeDocId })}
+                                        title={t('docs.moveToTrash')}
+                                        aria-label={t('docs.moveToTrash')}
+                                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--negative)]"
+                                    >
+                                        <Trash2 size={14} strokeWidth={1.5} />
+                                    </button>
+                                ) : null}
                             </div>
                         </div>
 
@@ -1147,6 +1276,7 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                             <div
                                 ref={editorScrollRef}
                                 onMouseDown={(e) => {
+                                    if (docQuery.data?.access === 'view') return;
                                     const target = e.target as HTMLElement | null;
                                     if (
                                         !target ||
@@ -1192,8 +1322,12 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                                                 <input
                                                     type="text"
                                                     value={title}
+                                                    readOnly={docQuery.data.access === 'view'}
                                                     placeholder={t('docs.titlePlaceholder')}
                                                     onChange={(e) => {
+                                                        if (docQuery.data?.access === 'view') {
+                                                            return;
+                                                        }
                                                         const nextTitle = e.target.value;
                                                         setTitle(nextTitle);
                                                         scheduleSave(nextTitle, content);
@@ -1220,6 +1354,7 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                                             workspaceId={wsId}
                                             initialContent={docQuery.data.contentJson}
                                             editorRef={editorRef}
+                                            editable={docQuery.data.access !== 'view'}
                                             maxUploadMb={maxUploadMb}
                                             remoteCollaborators={collaborators}
                                             externalSync={externalSync}
@@ -1232,6 +1367,7 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                                                 });
                                             }}
                                             onChange={(nextDoc) => {
+                                                if (docQuery.data?.access === 'view') return;
                                                 setContent(nextDoc);
                                                 scheduleSave(title, nextDoc);
                                             }}
@@ -1276,16 +1412,26 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                         <p className="mt-1 text-[13px] text-[var(--text-muted)]">
                             {t('pages.documentsEmpty')}
                         </p>
-                        <button
-                            type="button"
-                            onClick={() => createPageMutation.mutate(null)}
-                            className="mt-5 h-9 cursor-pointer rounded-[8px] bg-[var(--btn-primary-bg)] px-4 text-[13px] font-medium text-[var(--btn-primary-fg)] hover:opacity-90"
-                        >
-                            {t('docs.newDoc')}
-                        </button>
+                        {wsPerms.docCreate ? (
+                            <button
+                                type="button"
+                                onClick={() => createPageMutation.mutate(null)}
+                                className="mt-5 h-9 cursor-pointer rounded-[8px] bg-[var(--btn-primary-bg)] px-4 text-[13px] font-medium text-[var(--btn-primary-fg)] hover:opacity-90"
+                            >
+                                {t('docs.newDoc')}
+                            </button>
+                        ) : null}
                     </div>
                 )}
             </section>
+
+            {permissionsTarget && wsId ? (
+                <DocumentPermissionsModal
+                    workspaceId={wsId}
+                    target={permissionsTarget}
+                    onClose={() => setPermissionsTarget(null)}
+                />
+            ) : null}
         </>
     );
 };

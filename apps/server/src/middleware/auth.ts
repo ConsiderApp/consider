@@ -1,4 +1,11 @@
-import { ERROR_CODES, type Locale, type SessionUserDto, type WorkspaceRole } from '@consider/shared';
+import {
+    ERROR_CODES,
+    resolveMemberPermissions,
+    type Locale,
+    type MemberPermissions,
+    type SessionUserDto,
+    type WorkspaceRole
+} from '@consider/shared';
 import { and, eq, gt } from 'drizzle-orm';
 import type { Context, MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -12,6 +19,7 @@ export interface AuthContextVariables {
     user: SessionUserDto;
     sessionId: string;
     workspaceRole?: WorkspaceRole;
+    workspacePermissions?: MemberPermissions;
 }
 
 export async function createUserSession(c: Context, userId: string): Promise<string> {
@@ -103,7 +111,10 @@ export function requireWorkspaceRole(
         }
 
         const [membership] = await db
-            .select({ role: workspaceMembers.role })
+            .select({
+                role: workspaceMembers.role,
+                permissions: workspaceMembers.permissions
+            })
             .from(workspaceMembers)
             .where(
                 and(
@@ -123,6 +134,7 @@ export function requireWorkspaceRole(
         }
 
         c.set('workspaceRole', role);
+        c.set('workspacePermissions', resolveMemberPermissions(role, membership.permissions));
         return next();
     };
 }

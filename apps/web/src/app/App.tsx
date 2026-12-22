@@ -214,6 +214,10 @@ const App = () => {
                     void queryClient.invalidateQueries({
                         queryKey: ['backlinks', currentWorkspaceId]
                     });
+                    // 카테고리 권한 변경 시 하위 문서도 함께 갱신되도록 활성 doc-detail 전체 무효화
+                    void queryClient.invalidateQueries({
+                        queryKey: ['doc-detail', currentWorkspaceId]
+                    });
                 } else if (event.scope === 'issues') {
                     void queryClient.invalidateQueries({
                         queryKey: ['issues', currentWorkspaceId]
@@ -230,6 +234,9 @@ const App = () => {
                         });
                     }
                 } else if (event.scope === 'members') {
+                    void queryClient.invalidateQueries({
+                        queryKey: ['auth-me']
+                    });
                     void queryClient.invalidateQueries({
                         queryKey: ['workspace-members', currentWorkspaceId]
                     });
