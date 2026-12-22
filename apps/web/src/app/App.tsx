@@ -235,6 +235,9 @@ const App = () => {
                     }
                 } else if (event.scope === 'members') {
                     void queryClient.invalidateQueries({
+                        queryKey: ['auth-me']
+                    });
+                    void queryClient.invalidateQueries({
                         queryKey: ['workspace-members', currentWorkspaceId]
                     });
                     void queryClient.invalidateQueries({

@@ -1,4 +1,5 @@
 import {
+    DEFAULT_MEMBER_PERMISSIONS,
     ISSUE_PRIORITIES,
     ISSUE_STATUSES,
     type CycleDto,
@@ -15,6 +16,7 @@ import {
     ArrowRight,
     Columns3,
     List,
+    Lock,
     Plus,
     Repeat,
     Tag
@@ -37,6 +39,7 @@ const IssuesPage = ({ workspace }: IssuesPageProps) => {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const wsId = workspace?.id ?? '';
+    const wsPerms = workspace?.permissions ?? DEFAULT_MEMBER_PERMISSIONS;
 
     const [viewMode, setViewMode] = useState<'list' | 'board'>('list');
     const [filterText, setFilterText] = useState('');
@@ -64,25 +67,25 @@ const IssuesPage = ({ workspace }: IssuesPageProps) => {
                 `/api/v1/w/${wsId}/issues?${params.toString()}`
             );
         },
-        enabled: Boolean(wsId)
+        enabled: Boolean(wsId) && wsPerms.issueView
     });
 
     const membersQuery = useQuery({
         queryKey: ['workspace-members', wsId],
         queryFn: () => apiRequest<WorkspaceMemberDto[]>(`/api/v1/workspaces/${wsId}/members`),
-        enabled: Boolean(wsId)
+        enabled: Boolean(wsId) && wsPerms.issueView
     });
 
     const cyclesQuery = useQuery({
         queryKey: ['cycles', wsId],
         queryFn: () => apiRequest<CycleDto[]>(`/api/v1/w/${wsId}/cycles`),
-        enabled: Boolean(wsId)
+        enabled: Boolean(wsId) && wsPerms.issueView
     });
 
     const labelsQuery = useQuery({
         queryKey: ['labels', wsId],
         queryFn: () => apiRequest<LabelDto[]>(`/api/v1/w/${wsId}/labels`),
-        enabled: Boolean(wsId)
+        enabled: Boolean(wsId) && wsPerms.issueView
     });
 
     const patchIssueMutation = useMutation({
@@ -193,6 +196,19 @@ const IssuesPage = ({ workspace }: IssuesPageProps) => {
         return null;
     }
 
+    if (!wsPerms.issueView) {
+        return (
+            <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+                <div className="flex h-10 w-10 items-center justify-center rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]">
+                    <Lock size={18} strokeWidth={1.5} />
+                </div>
+                <p className="mt-3 text-[13px] text-[var(--text-secondary)]">
+                    {t('settings.noPermissionIssues')}
+                </p>
+            </div>
+        );
+    }
+
     const inputClass =
         'h-8 rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none';
 
@@ -263,41 +279,51 @@ const IssuesPage = ({ workspace }: IssuesPageProps) => {
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                    <button
-                        type="button"
-                        onClick={() => setMetaPanel((p) => (p === 'cycles' ? 'none' : 'cycles'))}
-                        className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-[7px] border px-2.5 text-[12px] ${
-                            metaPanel === 'cycles'
-                                ? 'border-[var(--border-strong)] bg-[var(--bg-raised)] text-[var(--text-primary)]'
-                                : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)]'
-                        }`}
-                    >
-                        <Repeat size={14} strokeWidth={1.5} />
-                        {t('issues.manageCycles')}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setMetaPanel((p) => (p === 'labels' ? 'none' : 'labels'))}
-                        className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-[7px] border px-2.5 text-[12px] ${
-                            metaPanel === 'labels'
-                                ? 'border-[var(--border-strong)] bg-[var(--bg-raised)] text-[var(--text-primary)]'
-                                : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)]'
-                        }`}
-                    >
-                        <Tag size={14} strokeWidth={1.5} />
-                        {t('issues.manageLabels')}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setCreateStatus('todo');
-                            setCreateOpen(true);
-                        }}
-                        className="flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-fg)] hover:opacity-90"
-                    >
-                        <Plus size={14} strokeWidth={1.5} />
-                        <span>{t('issues.newIssue')}</span>
-                    </button>
+                    {wsPerms.issueEdit ? (
+                        <>
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    setMetaPanel((p) => (p === 'cycles' ? 'none' : 'cycles'))
+                                }
+                                className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-[7px] border px-2.5 text-[12px] ${
+                                    metaPanel === 'cycles'
+                                        ? 'border-[var(--border-strong)] bg-[var(--bg-raised)] text-[var(--text-primary)]'
+                                        : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)]'
+                                }`}
+                            >
+                                <Repeat size={14} strokeWidth={1.5} />
+                                {t('issues.manageCycles')}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    setMetaPanel((p) => (p === 'labels' ? 'none' : 'labels'))
+                                }
+                                className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-[7px] border px-2.5 text-[12px] ${
+                                    metaPanel === 'labels'
+                                        ? 'border-[var(--border-strong)] bg-[var(--bg-raised)] text-[var(--text-primary)]'
+                                        : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)]'
+                                }`}
+                            >
+                                <Tag size={14} strokeWidth={1.5} />
+                                {t('issues.manageLabels')}
+                            </button>
+                        </>
+                    ) : null}
+                    {wsPerms.issueCreate ? (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setCreateStatus('todo');
+                                setCreateOpen(true);
+                            }}
+                            className="flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-fg)] hover:opacity-90"
+                        >
+                            <Plus size={14} strokeWidth={1.5} />
+                            <span>{t('issues.newIssue')}</span>
+                        </button>
+                    ) : null}
                 </div>
             </div>
 

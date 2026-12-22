@@ -195,6 +195,9 @@ async function hydrateIssueSummaries(
 
 issueRoutes.get('/', async (c) => {
     const workspaceId = c.req.param('ws')!;
+    if (!c.get('workspacePermissions')?.issueView) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const status = c.req.query('status');
     const priority = c.req.query('priority');
     const assigneeId = c.req.query('assigneeId');
@@ -267,6 +270,9 @@ issueRoutes.get('/', async (c) => {
 
 issueRoutes.post('/', async (c) => {
     const workspaceId = c.req.param('ws')!;
+    if (!c.get('workspacePermissions')?.issueCreate) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const user = c.get('user');
     const body = createIssueSchema.parse(await c.req.json());
 
@@ -366,6 +372,9 @@ issueRoutes.post('/', async (c) => {
 
 issueRoutes.get('/:id', async (c) => {
     const workspaceId = c.req.param('ws')!;
+    if (!c.get('workspacePermissions')?.issueView) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const issueId = c.req.param('id');
 
     const [row] = await db
@@ -443,6 +452,9 @@ issueRoutes.get('/:id', async (c) => {
 
 issueRoutes.patch('/:id', async (c) => {
     const workspaceId = c.req.param('ws')!;
+    if (!c.get('workspacePermissions')?.issueEdit) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const issueId = c.req.param('id');
     const user = c.get('user');
     const body = updateIssueSchema.parse(await c.req.json());
@@ -586,6 +598,9 @@ issueRoutes.patch('/:id', async (c) => {
 
 issueRoutes.delete('/:id', async (c) => {
     const workspaceId = c.req.param('ws')!;
+    if (!c.get('workspacePermissions')?.issueDelete) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const issueId = c.req.param('id');
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
@@ -616,6 +631,9 @@ issueRoutes.delete('/:id', async (c) => {
 
 issueRoutes.post('/:id/comments', async (c) => {
     const workspaceId = c.req.param('ws')!;
+    if (!c.get('workspacePermissions')?.issueEdit) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const issueId = c.req.param('id');
     const user = c.get('user');
     const body = createCommentSchema.parse(await c.req.json());

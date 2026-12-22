@@ -66,6 +66,7 @@ export const workspaceMembers = pgTable(
             .notNull()
             .references(() => users.id, { onDelete: 'cascade' }),
         role: text('role').notNull().default('member'),
+        permissions: jsonb('permissions').notNull().default({}),
         joinedAt: timestamp('joined_at', { withTimezone: true }).notNull().defaultNow()
     },
     (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })]

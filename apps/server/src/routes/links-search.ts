@@ -25,9 +25,17 @@ linksSearchRoutes.get('/links/:type/:id', async (c) => {
     const targetId = c.req.param('id');
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    const perms = c.get('workspacePermissions')!;
 
     if (targetType !== 'doc' && targetType !== 'issue') {
         throw new AppError(400, ERROR_CODES.VALIDATION);
+    }
+
+    if (targetType === 'doc' && !perms.docView) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
+    if (targetType === 'issue' && !perms.issueView) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
     }
 
     const acl = await loadWorkspaceDocumentAccess(workspaceId, user.id, role);
@@ -87,7 +95,7 @@ linksSearchRoutes.get('/links/:type/:id', async (c) => {
     for (const link of linkRows) {
         if (link.sourceType === 'doc') {
             const doc = docMap.get(link.sourceId);
-            if (doc && hasAtLeastAccess(acl.getAccess(doc.id), 'view')) {
+            if (doc && perms.docView && hasAtLeastAccess(acl.getAccess(doc.id), 'view')) {
                 backlinks.push({
                     sourceType: 'doc',
                     sourceId: doc.id,
@@ -96,7 +104,7 @@ linksSearchRoutes.get('/links/:type/:id', async (c) => {
                     linkKind: link.linkKind as BacklinkItemDto['linkKind']
                 });
             }
-        } else {
+        } else if (perms.issueView) {
             const issue = issueMap.get(link.sourceId);
             if (issue) {
                 backlinks.push({
@@ -118,8 +126,14 @@ linksSearchRoutes.get('/search', async (c) => {
     const workspaceId = c.req.param('ws')!;
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    const perms = c.get('workspacePermissions')!;
     const q = c.req.query('q')?.trim() ?? '';
     const typeFilter = c.req.query('type');
+
+    const includeDocs = perms.docView && typeFilter !== 'issue' && typeFilter !== 'user';
+    const includeIssues =
+        perms.issueView && typeFilter !== 'doc' && typeFilter !== 'user' && typeFilter !== 'mention';
+    const includeUsers = typeFilter === 'user' || typeFilter === 'mention';
 
     const [[ws], acl] = await Promise.all([
         db
@@ -127,7 +141,7 @@ linksSearchRoutes.get('/search', async (c) => {
             .from(workspaces)
             .where(eq(workspaces.id, workspaceId))
             .limit(1),
-        typeFilter !== 'issue' && typeFilter !== 'user'
+        includeDocs
             ? loadWorkspaceDocumentAccess(workspaceId, user.id, role)
             : Promise.resolve(null)
     ]);
@@ -135,10 +149,6 @@ linksSearchRoutes.get('/search', async (c) => {
 
     const like = `%${q}%`;
     const numMatch = /(\d+)$/.exec(q);
-
-    const includeDocs = typeFilter !== 'issue' && typeFilter !== 'user';
-    const includeIssues = typeFilter !== 'doc' && typeFilter !== 'user' && typeFilter !== 'mention';
-    const includeUsers = typeFilter === 'user' || typeFilter === 'mention';
 
     const [docRows, issueRows, memberRows] = await Promise.all([
         !includeDocs

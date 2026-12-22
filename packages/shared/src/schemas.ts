@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AUTH_TOKEN_KINDS, LOCALES, WORKSPACE_ROLES } from './constants.js';
+import { AUTH_TOKEN_KINDS, LOCALES, WORKSPACE_ROLES, type WorkspaceRole } from './constants.js';
 import { proseMirrorDocSchema, type ProseMirrorDoc } from './documents.js';
 
 const emailField = z.string().trim().toLowerCase().email().max(255);
@@ -95,12 +95,45 @@ export const updateInstanceSettingsSchema = z.object({
     maxUploadMb: z.number().int().min(1).max(100)
 });
 
+export const memberPermissionsSchema = z.object({
+    docView: z.boolean().default(true),
+    docCreate: z.boolean().default(true),
+    docEdit: z.boolean().default(true),
+    docDelete: z.boolean().default(true),
+    issueView: z.boolean().default(true),
+    issueCreate: z.boolean().default(true),
+    issueEdit: z.boolean().default(true),
+    issueDelete: z.boolean().default(true)
+});
+
+export type MemberPermissions = z.infer<typeof memberPermissionsSchema>;
+
+export const DEFAULT_MEMBER_PERMISSIONS: MemberPermissions = {
+    docView: true,
+    docCreate: true,
+    docEdit: true,
+    docDelete: true,
+    issueView: true,
+    issueCreate: true,
+    issueEdit: true,
+    issueDelete: true
+};
+
+export function resolveMemberPermissions(role: WorkspaceRole, raw: unknown): MemberPermissions {
+    if (role === 'owner' || role === 'admin') {
+        return { ...DEFAULT_MEMBER_PERMISSIONS };
+    }
+    const parsed = memberPermissionsSchema.safeParse(raw ?? {});
+    return parsed.success ? parsed.data : { ...DEFAULT_MEMBER_PERMISSIONS };
+}
+
 export interface WorkspaceMemberDto {
     userId: string;
     email: string;
     name: string;
     avatarUrl: string | null;
     role: (typeof WORKSPACE_ROLES)[number];
+    permissions?: MemberPermissions;
     mustChangePassword: boolean;
     joinedAt: string;
 }
@@ -120,6 +153,7 @@ export interface WorkspaceSummaryDto {
     slug: string;
     issuePrefix: string;
     role: (typeof WORKSPACE_ROLES)[number];
+    permissions?: MemberPermissions;
 }
 
 export interface UpdateInfoDto {

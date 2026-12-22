@@ -15,6 +15,7 @@ import {
     updateDocumentSchema,
     type DocumentAccessLevel,
     type DocumentDefaultAccess,
+    type MemberPermissions,
     type ProseMirrorDoc
 } from '@consider/shared';
 import { and, asc, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
@@ -98,6 +99,15 @@ async function insertNewMentionNotifications(
         }))
     );
     return recipientIds;
+}
+
+function applyGlobalDocCap(
+    access: DocumentAccessLevel,
+    perms: MemberPermissions | undefined
+): DocumentAccessLevel {
+    if (perms && !perms.docView) return 'none';
+    if (perms && !perms.docEdit && (access === 'edit' || access === 'manage')) return 'view';
+    return access;
 }
 
 function serializeDocument(
@@ -187,6 +197,10 @@ documentRoutes.get('/tree', async (c) => {
     const workspaceId = c.req.param('ws')!;
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    const perms = c.get('workspacePermissions')!;
+    if (!perms.docView) {
+        return c.json({ data: [] });
+    }
 
     const [rows, acl] = await Promise.all([
         db
@@ -229,7 +243,7 @@ documentRoutes.get('/tree', async (c) => {
             .map((r) => ({
                 ...r,
                 defaultAccess: r.defaultAccess as DocumentDefaultAccess,
-                access: acl.getAccess(r.id),
+                access: applyGlobalDocCap(acl.getAccess(r.id), perms),
                 isRestricted: acl.restrictedIds.has(r.id),
                 updatedAt: r.updatedAt.toISOString()
             }))
@@ -240,6 +254,10 @@ documentRoutes.get('/trash', async (c) => {
     const workspaceId = c.req.param('ws')!;
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    const perms = c.get('workspacePermissions')!;
+    if (!perms.docView) {
+        return c.json({ data: [] });
+    }
 
     const [rows, acl] = await Promise.all([
         db
@@ -271,6 +289,9 @@ documentRoutes.post('/', async (c) => {
     const workspaceId = c.req.param('ws')!;
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    if (!c.get('workspacePermissions')?.docCreate) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const body = createDocumentSchema.parse(await c.req.json());
 
     const parentId = body.parentId ?? null;
@@ -342,6 +363,9 @@ documentRoutes.post('/import-markdown', async (c) => {
     const workspaceId = c.req.param('ws')!;
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    if (!c.get('workspacePermissions')?.docCreate) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const body = importMarkdownSchema.parse(await c.req.json());
 
     const { inferredTitle, doc } = markdownToProsemirror(body.markdown);
@@ -398,6 +422,9 @@ documentRoutes.get('/:id/export.md', async (c) => {
     const docId = c.req.param('id');
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    if (!c.get('workspacePermissions')?.docView) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
 
     await requireDocumentAccess(workspaceId, docId, user.id, role, 'view');
 
@@ -571,6 +598,10 @@ documentRoutes.get('/:id', async (c) => {
     const docId = c.req.param('id');
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    const perms = c.get('workspacePermissions')!;
+    if (!perms.docView) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
 
     const [[doc], acl] = await Promise.all([
         db
@@ -585,7 +616,7 @@ documentRoutes.get('/:id', async (c) => {
         throw new AppError(404, ERROR_CODES.NOT_FOUND);
     }
 
-    const access = acl.getAccess(doc.id);
+    const access = applyGlobalDocCap(acl.getAccess(doc.id), perms);
     if (!hasAtLeastAccess(access, 'view')) {
         throw new AppError(403, ERROR_CODES.FORBIDDEN);
     }
@@ -603,6 +634,9 @@ documentRoutes.get('/:id/versions', async (c) => {
     const docId = c.req.param('id');
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    if (!c.get('workspacePermissions')?.docView) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
 
     await requireDocumentAccess(workspaceId, docId, user.id, role, 'view');
 
@@ -676,6 +710,9 @@ documentRoutes.get('/:id/versions/:versionId', async (c) => {
     const versionId = c.req.param('versionId');
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    if (!c.get('workspacePermissions')?.docView) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
 
     await requireDocumentAccess(workspaceId, docId, user.id, role, 'view');
 
@@ -720,6 +757,9 @@ documentRoutes.post('/:id/versions/:versionId/restore', async (c) => {
     const versionId = c.req.param('versionId');
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    if (!c.get('workspacePermissions')?.docEdit) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const body = restoreDocumentVersionSchema.parse(await c.req.json());
 
     await requireDocumentAccess(workspaceId, docId, user.id, role, 'edit');
@@ -830,6 +870,9 @@ documentRoutes.patch('/:id', async (c) => {
     const docId = c.req.param('id');
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    if (!c.get('workspacePermissions')?.docEdit) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const body = updateDocumentSchema.parse(await c.req.json());
 
     await requireDocumentAccess(workspaceId, docId, user.id, role, 'edit');
@@ -990,6 +1033,9 @@ documentRoutes.post('/:id/mention', async (c) => {
     const docId = c.req.param('id');
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    if (!c.get('workspacePermissions')?.docEdit) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const body = docMentionSchema.parse(await c.req.json());
 
     await requireDocumentAccess(workspaceId, docId, user.id, role, 'edit');
@@ -1050,6 +1096,9 @@ documentRoutes.post('/:id/presence', async (c) => {
     const docId = c.req.param('id');
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    if (!c.get('workspacePermissions')?.docView) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const body = docPresenceSchema.parse(await c.req.json());
 
     await requireDocumentAccess(workspaceId, docId, user.id, role, 'view');
@@ -1089,6 +1138,9 @@ documentRoutes.post('/:id/live', async (c) => {
     const docId = c.req.param('id');
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    if (!c.get('workspacePermissions')?.docEdit) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const body = docLiveUpdateSchema.parse(await c.req.json());
     const clientId = c.req.header('x-client-id');
 
@@ -1138,6 +1190,9 @@ documentRoutes.patch('/:id/move', async (c) => {
     const docId = c.req.param('id');
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    if (!c.get('workspacePermissions')?.docEdit) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
     const body = moveDocumentSchema.parse(await c.req.json());
 
     await requireDocumentAccess(workspaceId, docId, user.id, role, 'edit');
@@ -1211,6 +1266,10 @@ documentRoutes.delete('/:id', async (c) => {
         throw new AppError(404, ERROR_CODES.NOT_FOUND);
     }
 
+    if (!c.get('workspacePermissions')?.docDelete) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
+
     const access = await requireDocumentAccess(workspaceId, docId, user.id, role, 'edit');
 
     if (permanent) {
@@ -1262,6 +1321,9 @@ documentRoutes.post('/:id/duplicate', async (c) => {
     const docId = c.req.param('id');
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    if (!c.get('workspacePermissions')?.docCreate) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
 
     await requireDocumentAccess(workspaceId, docId, user.id, role, 'edit');
 
@@ -1329,6 +1391,9 @@ documentRoutes.post('/:id/restore', async (c) => {
     const docId = c.req.param('id');
     const user = c.get('user');
     const role = c.get('workspaceRole')!;
+    if (!c.get('workspacePermissions')?.docDelete) {
+        throw new AppError(403, ERROR_CODES.FORBIDDEN);
+    }
 
     await requireDocumentAccess(workspaceId, docId, user.id, role, 'edit');
 

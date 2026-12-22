@@ -1,4 +1,5 @@
 import {
+    DEFAULT_MEMBER_PERMISSIONS,
     prosemirrorToMarkdown,
     type DocPresenceUserDto,
     type DocumentDetailDto,
@@ -65,6 +66,7 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
     const queryClient = useQueryClient();
 
     const wsId = workspace?.id ?? '';
+    const wsPerms = workspace?.permissions ?? DEFAULT_MEMBER_PERMISSIONS;
     const [showTrash, setShowTrash] = useState(false);
     const [showHistory, setShowHistory] = useState(false);
     const [permissionsTarget, setPermissionsTarget] = useState<DocumentTreeItemDto | null>(null);
@@ -119,13 +121,13 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
     const treeQuery = useQuery({
         queryKey: ['docs-tree', wsId],
         queryFn: () => apiRequest<DocumentTreeItemDto[]>(`/api/v1/w/${wsId}/docs/tree`),
-        enabled: Boolean(wsId)
+        enabled: Boolean(wsId) && wsPerms.docView
     });
 
     const trashQuery = useQuery({
         queryKey: ['docs-trash', wsId],
         queryFn: () => apiRequest<TrashDocumentDto[]>(`/api/v1/w/${wsId}/docs/trash`),
-        enabled: Boolean(wsId) && showTrash
+        enabled: Boolean(wsId) && showTrash && wsPerms.docView
     });
 
     const treeItems = useMemo(() => treeQuery.data ?? [], [treeQuery.data]);
@@ -869,6 +871,19 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
         return null;
     }
 
+    if (!wsPerms.docView) {
+        return (
+            <section className="flex min-w-0 flex-1 flex-col items-center justify-center rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-6 text-center">
+                <div className="flex h-10 w-10 items-center justify-center rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]">
+                    <Lock size={18} strokeWidth={1.5} />
+                </div>
+                <p className="mt-3 text-[13px] text-[var(--text-secondary)]">
+                    {t('settings.noPermissionDocs')}
+                </p>
+            </section>
+        );
+    }
+
     return (
         <>
             {/* 2열: 카테고리 그룹형 문서 패널 (좌우 리사이즈 가능) */}
@@ -880,33 +895,35 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                     <span className="text-[14px] font-medium text-[var(--text-primary)]">
                         {t('pages.documentsTitle')}
                     </span>
-                    <div className="flex items-center gap-0.5">
-                        <button
-                            type="button"
-                            onClick={() => mdInputRef.current?.click()}
-                            title={t('docs.importMd')}
-                            aria-label={t('docs.importMd')}
-                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                        >
-                            <Upload size={14} strokeWidth={1.5} />
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => createCategoryMutation.mutate()}
-                            title={t('docs.newCategory')}
-                            aria-label={t('docs.newCategory')}
-                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                        >
-                            <Plus size={16} strokeWidth={1.5} />
-                        </button>
-                        <input
-                            ref={mdInputRef}
-                            type="file"
-                            accept=".md,.markdown,.txt,text/markdown,text/plain"
-                            onChange={handleImportMarkdownFile}
-                            className="hidden"
-                        />
-                    </div>
+                    {wsPerms.docCreate ? (
+                        <div className="flex items-center gap-0.5">
+                            <button
+                                type="button"
+                                onClick={() => mdInputRef.current?.click()}
+                                title={t('docs.importMd')}
+                                aria-label={t('docs.importMd')}
+                                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                            >
+                                <Upload size={14} strokeWidth={1.5} />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => createCategoryMutation.mutate()}
+                                title={t('docs.newCategory')}
+                                aria-label={t('docs.newCategory')}
+                                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                            >
+                                <Plus size={16} strokeWidth={1.5} />
+                            </button>
+                            <input
+                                ref={mdInputRef}
+                                type="file"
+                                accept=".md,.markdown,.txt,text/markdown,text/plain"
+                                onChange={handleImportMarkdownFile}
+                                className="hidden"
+                            />
+                        </div>
+                    ) : null}
                 </div>
 
                 <div className="flex-1 overflow-x-hidden overflow-y-auto px-3 py-4">
@@ -1217,7 +1234,7 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                                 >
                                     <Download size={14} strokeWidth={1.5} />
                                 </a>
-                                {docQuery.data.access !== 'view' ? (
+                                {docQuery.data.access !== 'view' && wsPerms.docDelete ? (
                                     <button
                                         type="button"
                                         onClick={() => deleteDocMutation.mutate({ id: activeDocId })}
@@ -1395,13 +1412,15 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                         <p className="mt-1 text-[13px] text-[var(--text-muted)]">
                             {t('pages.documentsEmpty')}
                         </p>
-                        <button
-                            type="button"
-                            onClick={() => createPageMutation.mutate(null)}
-                            className="mt-5 h-9 cursor-pointer rounded-[8px] bg-[var(--btn-primary-bg)] px-4 text-[13px] font-medium text-[var(--btn-primary-fg)] hover:opacity-90"
-                        >
-                            {t('docs.newDoc')}
-                        </button>
+                        {wsPerms.docCreate ? (
+                            <button
+                                type="button"
+                                onClick={() => createPageMutation.mutate(null)}
+                                className="mt-5 h-9 cursor-pointer rounded-[8px] bg-[var(--btn-primary-bg)] px-4 text-[13px] font-medium text-[var(--btn-primary-fg)] hover:opacity-90"
+                            >
+                                {t('docs.newDoc')}
+                            </button>
+                        ) : null}
                     </div>
                 )}
             </section>

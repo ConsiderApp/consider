@@ -1,4 +1,5 @@
 import {
+    DEFAULT_MEMBER_PERMISSIONS,
     ISSUE_PRIORITIES,
     ISSUE_STATUSES,
     type CycleDto,
@@ -34,6 +35,11 @@ const IssueDetailPage = ({ workspace, maxUploadMb = 10 }: IssueDetailPageProps) 
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const wsId = workspace?.id ?? '';
+    const wsPerms = workspace?.permissions ?? DEFAULT_MEMBER_PERMISSIONS;
+    const canViewIssue = wsPerms.issueView;
+    const canCreateIssue = wsPerms.issueCreate;
+    const canEditIssue = wsPerms.issueEdit;
+    const canDeleteIssue = wsPerms.issueDelete;
 
     const [title, setTitle] = useState('');
     const [subTitle, setSubTitle] = useState('');
@@ -43,25 +49,25 @@ const IssueDetailPage = ({ workspace, maxUploadMb = 10 }: IssueDetailPageProps) 
     const detailQuery = useQuery({
         queryKey: ['issue-detail', wsId, issueId],
         queryFn: () => apiRequest<IssueDetailDto>(`/api/v1/w/${wsId}/issues/${issueId}`),
-        enabled: Boolean(wsId && issueId)
+        enabled: Boolean(wsId && issueId) && canViewIssue
     });
 
     const membersQuery = useQuery({
         queryKey: ['workspace-members', wsId],
         queryFn: () => apiRequest<WorkspaceMemberDto[]>(`/api/v1/workspaces/${wsId}/members`),
-        enabled: Boolean(wsId)
+        enabled: Boolean(wsId) && canViewIssue
     });
 
     const cyclesQuery = useQuery({
         queryKey: ['cycles', wsId],
         queryFn: () => apiRequest<CycleDto[]>(`/api/v1/w/${wsId}/cycles`),
-        enabled: Boolean(wsId)
+        enabled: Boolean(wsId) && canViewIssue
     });
 
     const labelsQuery = useQuery({
         queryKey: ['labels', wsId],
         queryFn: () => apiRequest<LabelDto[]>(`/api/v1/w/${wsId}/labels`),
-        enabled: Boolean(wsId)
+        enabled: Boolean(wsId) && canViewIssue
     });
 
     const issue = detailQuery.data;
@@ -139,6 +145,7 @@ const IssueDetailPage = ({ workspace, maxUploadMb = 10 }: IssueDetailPageProps) 
     });
 
     const scheduleDescriptionSave = (nextDoc: ProseMirrorDoc) => {
+        if (!canEditIssue) return;
         if (saveTimerRef.current) {
             window.clearTimeout(saveTimerRef.current);
         }
@@ -146,6 +153,16 @@ const IssueDetailPage = ({ workspace, maxUploadMb = 10 }: IssueDetailPageProps) 
             patchMutation.mutate({ descriptionJson: nextDoc });
         }, 600);
     };
+
+    if (workspace && !canViewIssue) {
+        return (
+            <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+                <p className="text-[13px] text-[var(--text-secondary)]">
+                    {t('settings.noPermissionIssues')}
+                </p>
+            </div>
+        );
+    }
 
     if (!workspace || detailQuery.isLoading || !issue) {
         return (
@@ -204,9 +221,13 @@ const IssueDetailPage = ({ workspace, maxUploadMb = 10 }: IssueDetailPageProps) 
                     <input
                         type="text"
                         value={title}
-                        onChange={(e) => setTitle(e.target.value)}
+                        readOnly={!canEditIssue}
+                        onChange={(e) => {
+                            if (!canEditIssue) return;
+                            setTitle(e.target.value);
+                        }}
                         onBlur={() => {
-                            if (title.trim() && title.trim() !== issue.title) {
+                            if (canEditIssue && title.trim() && title.trim() !== issue.title) {
                                 patchMutation.mutate({ title: title.trim() });
                             }
                         }}
@@ -219,6 +240,7 @@ const IssueDetailPage = ({ workspace, maxUploadMb = 10 }: IssueDetailPageProps) 
                             docId={issue.id}
                             workspaceId={wsId}
                             initialContent={issue.descriptionJson}
+                            editable={canEditIssue}
                             enableIssueIntegration={false}
                             maxUploadMb={maxUploadMb}
                             onChange={scheduleDescriptionSave}
@@ -268,21 +290,26 @@ const IssueDetailPage = ({ workspace, maxUploadMb = 10 }: IssueDetailPageProps) 
                                 ))}
                             </div>
 
-                            <form onSubmit={handleSubSubmit} className="mt-2 flex items-center gap-2">
-                                <input
-                                    value={subTitle}
-                                    onChange={(e) => setSubTitle(e.target.value)}
-                                    placeholder={t('issues.subIssuePlaceholder')}
-                                    className="h-8 flex-1 rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-                                />
-                                <button
-                                    type="submit"
-                                    className="flex h-8 cursor-pointer items-center gap-1 rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] text-[var(--text-primary)]"
+                            {canCreateIssue ? (
+                                <form
+                                    onSubmit={handleSubSubmit}
+                                    className="mt-2 flex items-center gap-2"
                                 >
-                                    <Plus size={13} strokeWidth={1.5} />
-                                    {t('issues.addSubIssue')}
-                                </button>
-                            </form>
+                                    <input
+                                        value={subTitle}
+                                        onChange={(e) => setSubTitle(e.target.value)}
+                                        placeholder={t('issues.subIssuePlaceholder')}
+                                        className="h-8 flex-1 rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                                    />
+                                    <button
+                                        type="submit"
+                                        className="flex h-8 cursor-pointer items-center gap-1 rounded-[7px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 text-[12px] text-[var(--text-primary)]"
+                                    >
+                                        <Plus size={13} strokeWidth={1.5} />
+                                        {t('issues.addSubIssue')}
+                                    </button>
+                                </form>
+                            ) : null}
                         </div>
                     ) : null}
 
@@ -329,24 +356,29 @@ const IssueDetailPage = ({ workspace, maxUploadMb = 10 }: IssueDetailPageProps) 
                             )}
                         </div>
 
-                        <form onSubmit={handleCommentSubmit} className="mt-4 flex flex-col gap-2">
-                            <textarea
-                                rows={2}
-                                value={commentText}
-                                onChange={(e) => setCommentText(e.target.value)}
-                                placeholder={t('issues.commentPlaceholder')}
-                                className="w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-                            />
-                            <div className="flex justify-end">
-                                <button
-                                    type="submit"
-                                    disabled={addCommentMutation.isPending}
-                                    className="h-8 cursor-pointer rounded-[8px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-fg)] hover:opacity-90 disabled:opacity-50"
-                                >
-                                    {t('issues.addComment')}
-                                </button>
-                            </div>
-                        </form>
+                        {canEditIssue ? (
+                            <form
+                                onSubmit={handleCommentSubmit}
+                                className="mt-4 flex flex-col gap-2"
+                            >
+                                <textarea
+                                    rows={2}
+                                    value={commentText}
+                                    onChange={(e) => setCommentText(e.target.value)}
+                                    placeholder={t('issues.commentPlaceholder')}
+                                    className="w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                                />
+                                <div className="flex justify-end">
+                                    <button
+                                        type="submit"
+                                        disabled={addCommentMutation.isPending}
+                                        className="h-8 cursor-pointer rounded-[8px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-fg)] hover:opacity-90 disabled:opacity-50"
+                                    >
+                                        {t('issues.addComment')}
+                                    </button>
+                                </div>
+                            </form>
+                        ) : null}
                     </div>
                 </div>
             </div>
@@ -372,6 +404,7 @@ const IssueDetailPage = ({ workspace, maxUploadMb = 10 }: IssueDetailPageProps) 
                             {t('issues.statusLabel')}
                         </label>
                         <select
+                            disabled={!canEditIssue}
                             value={issue.status}
                             onChange={(e) =>
                                 patchMutation.mutate({ status: e.target.value as IssueStatus })
@@ -391,6 +424,7 @@ const IssueDetailPage = ({ workspace, maxUploadMb = 10 }: IssueDetailPageProps) 
                             {t('issues.priorityLabel')}
                         </label>
                         <select
+                            disabled={!canEditIssue}
                             value={issue.priority}
                             onChange={(e) =>
                                 patchMutation.mutate({
@@ -412,6 +446,7 @@ const IssueDetailPage = ({ workspace, maxUploadMb = 10 }: IssueDetailPageProps) 
                             {t('issues.assigneeLabel')}
                         </label>
                         <select
+                            disabled={!canEditIssue}
                             value={issue.assigneeId ?? ''}
                             onChange={(e) =>
                                 patchMutation.mutate({ assigneeId: e.target.value || null })
@@ -432,6 +467,7 @@ const IssueDetailPage = ({ workspace, maxUploadMb = 10 }: IssueDetailPageProps) 
                             {t('issues.cycleLabel')}
                         </label>
                         <select
+                            disabled={!canEditIssue}
                             value={issue.cycleId ?? ''}
                             onChange={(e) =>
                                 patchMutation.mutate({ cycleId: e.target.value || null })
@@ -459,8 +495,9 @@ const IssueDetailPage = ({ workspace, maxUploadMb = 10 }: IssueDetailPageProps) 
                                         <button
                                             key={label.id}
                                             type="button"
+                                            disabled={!canEditIssue}
                                             onClick={() => toggleLabel(label.id)}
-                                            className={`flex h-6 cursor-pointer items-center gap-1.5 rounded-[5px] border px-2 text-[11px] ${
+                                            className={`flex h-6 cursor-pointer items-center gap-1.5 rounded-[5px] border px-2 text-[11px] disabled:cursor-default ${
                                                 active
                                                     ? 'border-[var(--accent)] bg-[var(--bg-raised)] text-[var(--text-primary)]'
                                                     : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'
@@ -479,14 +516,16 @@ const IssueDetailPage = ({ workspace, maxUploadMb = 10 }: IssueDetailPageProps) 
                     ) : null}
                 </div>
 
-                <button
-                    type="button"
-                    onClick={() => deleteMutation.mutate()}
-                    className="flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] text-[12px] text-[var(--negative)] hover:bg-[var(--bg-raised)]"
-                >
-                    <Trash2 size={14} strokeWidth={1.5} />
-                    {t('issues.deleteIssue')}
-                </button>
+                {canDeleteIssue ? (
+                    <button
+                        type="button"
+                        onClick={() => deleteMutation.mutate()}
+                        className="flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] text-[12px] text-[var(--negative)] hover:bg-[var(--bg-raised)]"
+                    >
+                        <Trash2 size={14} strokeWidth={1.5} />
+                        {t('issues.deleteIssue')}
+                    </button>
+                ) : null}
             </aside>
         </div>
     );

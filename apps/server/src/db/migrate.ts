@@ -277,6 +277,14 @@ export const MIGRATIONS: readonly SqlMigration[] = [
             CREATE INDEX IF NOT EXISTS idx_document_permissions_ws_user
                 ON document_permissions(workspace_id, user_id);
         `
+    },
+    {
+        version: '0007',
+        name: 'member_permissions',
+        sql: `
+            ALTER TABLE workspace_members
+                ADD COLUMN IF NOT EXISTS permissions JSONB NOT NULL DEFAULT '{}'::jsonb;
+        `
     }
 ];
 

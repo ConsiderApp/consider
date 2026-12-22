@@ -5,6 +5,7 @@ import {
     ERROR_CODES,
     loginSchema,
     resetPasswordSchema,
+    resolveMemberPermissions,
     updateProfileSchema,
     type WorkspaceRole
 } from '@consider/shared';
@@ -63,17 +64,27 @@ async function getMemberRole(
 }
 
 async function getUserWorkspaces(userId: string) {
-    return db
+    const rows = await db
         .select({
             id: workspaces.id,
             name: workspaces.name,
             slug: workspaces.slug,
             issuePrefix: workspaces.issuePrefix,
-            role: workspaceMembers.role
+            role: workspaceMembers.role,
+            permissions: workspaceMembers.permissions
         })
         .from(workspaceMembers)
         .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
         .where(eq(workspaceMembers.userId, userId));
+
+    return rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        slug: row.slug,
+        issuePrefix: row.issuePrefix,
+        role: row.role as WorkspaceRole,
+        permissions: resolveMemberPermissions(row.role as WorkspaceRole, row.permissions)
+    }));
 }
 
 authRoutes.post('/login', loginRateLimit, async (c) => {

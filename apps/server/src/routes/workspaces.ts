@@ -2,9 +2,12 @@ import {
     createMemberUserSchema,
     createWorkspaceSchema,
     ERROR_CODES,
+    memberPermissionsSchema,
     resetWorkspaceSchema,
+    resolveMemberPermissions,
     updateWorkspaceSchema,
-    type InviteLinkDto
+    type InviteLinkDto,
+    type WorkspaceRole
 } from '@consider/shared';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { Hono } from 'hono';
@@ -50,13 +53,23 @@ workspaceRoutes.get('/', async (c) => {
             name: workspaces.name,
             slug: workspaces.slug,
             issuePrefix: workspaces.issuePrefix,
-            role: workspaceMembers.role
+            role: workspaceMembers.role,
+            permissions: workspaceMembers.permissions
         })
         .from(workspaceMembers)
         .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
         .where(eq(workspaceMembers.userId, user.id));
 
-    return c.json({ data: rows });
+    return c.json({
+        data: rows.map((row) => ({
+            id: row.id,
+            name: row.name,
+            slug: row.slug,
+            issuePrefix: row.issuePrefix,
+            role: row.role as WorkspaceRole,
+            permissions: resolveMemberPermissions(row.role as WorkspaceRole, row.permissions)
+        }))
+    });
 });
 
 workspaceRoutes.post('/', async (c) => {
@@ -142,6 +155,7 @@ workspaceRoutes.get('/:id/members', requireWorkspaceRole(['owner', 'admin', 'mem
             name: users.name,
             avatarUrl: users.avatarUrl,
             role: workspaceMembers.role,
+            permissions: workspaceMembers.permissions,
             mustChangePassword: users.mustChangePassword,
             joinedAt: workspaceMembers.joinedAt
         })
@@ -152,10 +166,57 @@ workspaceRoutes.get('/:id/members', requireWorkspaceRole(['owner', 'admin', 'mem
     return c.json({
         data: members.map((m) => ({
             ...m,
+            permissions: resolveMemberPermissions(m.role as WorkspaceRole, m.permissions),
             joinedAt: m.joinedAt.toISOString()
         }))
     });
 });
+
+// 관리자 전용: 멤버별 워크스페이스 전체 권한(문서/이슈 보기·생성·수정·삭제) 설정
+workspaceRoutes.patch(
+    '/:id/members/:userId/permissions',
+    requireWorkspaceRole(['owner', 'admin']),
+    async (c) => {
+        const workspaceId = c.req.param('id');
+        const targetUserId = c.req.param('userId');
+        const body = memberPermissionsSchema.parse(await c.req.json());
+
+        const [target] = await db
+            .select({ role: workspaceMembers.role })
+            .from(workspaceMembers)
+            .where(
+                and(
+                    eq(workspaceMembers.workspaceId, workspaceId),
+                    eq(workspaceMembers.userId, targetUserId)
+                )
+            )
+            .limit(1);
+
+        if (!target) {
+            throw new AppError(404, ERROR_CODES.NOT_FOUND);
+        }
+        if (target.role === 'owner' || target.role === 'admin') {
+            throw new AppError(403, ERROR_CODES.FORBIDDEN);
+        }
+
+        await db
+            .update(workspaceMembers)
+            .set({ permissions: body })
+            .where(
+                and(
+                    eq(workspaceMembers.workspaceId, workspaceId),
+                    eq(workspaceMembers.userId, targetUserId)
+                )
+            );
+
+        const exclude = { excludeClientId: c.req.header('x-client-id') };
+        realtimeHub.broadcast(workspaceId, { type: 'workspace.invalidate', scope: 'members' }, exclude);
+        realtimeHub.broadcast(workspaceId, { type: 'workspace.invalidate', scope: 'docs' }, exclude);
+        realtimeHub.broadcast(workspaceId, { type: 'workspace.invalidate', scope: 'issues' }, exclude);
+
+        return c.json({ data: { userId: targetUserId, permissions: body } });
+    }
+);
 
 // 관리자가 직접 멤버 계정 생성 (이메일 인증 미필수, 최초 로그인 비밀번호 변경 유도 옵션)
 workspaceRoutes.post(
