@@ -6,6 +6,28 @@ All notable changes, new features, bug fixes, and security updates for Consider 
 
 ---
 
+## [0.1.2] - 2026-12-22
+
+Adds per-document/category access permissions with inheritance, workspace-wide member permissions for documents and issues, realtime eviction of revoked documents, and a recursive CTE optimization for single-document permission checks.
+
+### New
+- **Per-Document & Category Access Permissions (Migration `0006_document_permissions`)**:
+  - Added a permissions modal on every document and category to configure **default workspace access** (`inherit` / `edit` / `view` / `none`) and **per-member overrides** (`none` / `view` / `edit` / `manage`) with recursive parent-to-child inheritance.
+  - Restricted items display lock indicators in the document tree; `view`-only documents open in read-only mode with editor lock and a Read-only badge.
+  - Added `GET/PUT /api/v1/w/:ws/docs/:id/permissions` (`manage` only) and filtered restricted documents across tree, trash, search, and backlinks.
+- **Workspace-Wide Member Permissions for Docs & Issues (Migration `0007_member_permissions`)**:
+  - Added inline permission controls in Settings → Members for each `member` covering `View` / `Create` / `Edit` / `Delete` across both **Documents & categories** and **Issues**, plus `Allow all` and `Read-only` presets.
+  - Enforced across documents, issues, cycles, labels, search, and backlinks on both server and UI.
+
+### Fixed
+- Fixed live permission updates failing to invalidate open child documents when a parent category's permissions changed, and fixed revoked (`403`) or deleted (`404`) documents remaining visible in the right editor pane.
+- Discarded pending unsaved autosave drafts immediately when an open document is downgraded to read-only (`view`).
+
+### Performance
+- Optimized single-document permission checks (`requireDocumentAccess`) to fetch only the ancestor chain via a single recursive CTE query instead of scanning all workspace documents.
+
+---
+
 ## [0.1.1] - 2026-12-18
 
 Adds customizable multi-use invite links with an admin status dashboard and an admin System version & update panel.
