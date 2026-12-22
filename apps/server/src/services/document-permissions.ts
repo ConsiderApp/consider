@@ -5,7 +5,7 @@ import {
     type WorkspaceRole
 } from '@consider/shared';
 import { and, eq } from 'drizzle-orm';
-import { db } from '../db/client.js';
+import { db, sqlClient } from '../db/client.js';
 import { documentPermissions, documents } from '../db/schema.js';
 import { AppError } from '../middleware/error-handler.js';
 
@@ -78,6 +78,7 @@ export function computeDocumentAccess(
     return 'edit';
 }
 
+// shortcut: 워크스페이스 전체 트리/검색용 일괄 조회 — 문서가 수천 건 이상으로 커지면 워크스페이스 단위 TTL 캐시 도입
 export async function loadWorkspaceDocumentAccess(
     workspaceId: string,
     userId: string,
@@ -148,6 +149,7 @@ export async function loadWorkspaceDocumentAccess(
     return { docsById, restrictedIds, getAccess };
 }
 
+// 단일 문서 권한 검사: 워크스페이스 전체 스캔 대신 조상 체인(보통 2~4행)만 재귀 CTE 1회 쿼리로 조회
 export async function requireDocumentAccess(
     workspaceId: string,
     docId: string,
@@ -158,8 +160,48 @@ export async function requireDocumentAccess(
     if (workspaceRole === 'owner' || workspaceRole === 'admin') {
         return 'manage';
     }
-    const { getAccess } = await loadWorkspaceDocumentAccess(workspaceId, userId, workspaceRole);
-    const actual = getAccess(docId);
+
+    const rows = await sqlClient<
+        Array<{
+            id: string;
+            parent_id: string | null;
+            default_access: string;
+            user_access: string | null;
+        }>
+    >`
+        WITH RECURSIVE chain AS (
+            SELECT id, parent_id, default_access, 0 AS depth
+            FROM documents
+            WHERE id = ${docId} AND workspace_id = ${workspaceId}
+            UNION ALL
+            SELECT d.id, d.parent_id, d.default_access, c.depth + 1
+            FROM documents d
+            INNER JOIN chain c ON d.id = c.parent_id
+            WHERE d.workspace_id = ${workspaceId} AND c.depth < 32
+        )
+        SELECT c.id, c.parent_id, c.default_access, p.access AS user_access
+        FROM chain c
+        LEFT JOIN document_permissions p
+            ON p.document_id = c.id
+            AND p.workspace_id = ${workspaceId}
+            AND p.user_id = ${userId}
+        ORDER BY c.depth ASC
+    `;
+
+    const docsById = new Map<string, DocumentAclNode>();
+    const userOverrides = new Map<string, DocumentAccessLevel>();
+    for (const row of rows) {
+        docsById.set(row.id, {
+            id: row.id,
+            parentId: row.parent_id,
+            defaultAccess: normalizeDefaultAccess(row.default_access)
+        });
+        if (row.user_access) {
+            userOverrides.set(row.id, normalizeAccessLevel(row.user_access));
+        }
+    }
+
+    const actual = computeDocumentAccess(docId, docsById, userOverrides, workspaceRole);
     if (!hasAtLeastAccess(actual, required)) {
         throw new AppError(403, ERROR_CODES.FORBIDDEN);
     }
