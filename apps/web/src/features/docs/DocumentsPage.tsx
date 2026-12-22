@@ -17,6 +17,7 @@ import {
     Download,
     FileText,
     History,
+    Lock,
     Plus,
     RefreshCw,
     RotateCcw,
@@ -37,6 +38,7 @@ import {
     type AutosaveStatus
 } from './autosaveController.js';
 import DocumentOutline from './DocumentOutline.js';
+import DocumentPermissionsModal from './DocumentPermissionsModal.js';
 import DocumentTree from './DocumentTree.js';
 import VersionHistoryPanel from './VersionHistoryPanel.js';
 
@@ -65,6 +67,7 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
     const wsId = workspace?.id ?? '';
     const [showTrash, setShowTrash] = useState(false);
     const [showHistory, setShowHistory] = useState(false);
+    const [permissionsTarget, setPermissionsTarget] = useState<DocumentTreeItemDto | null>(null);
     const [restoreError, setRestoreError] = useState<string | null>(null);
     const [autoRenameId, setAutoRenameId] = useState<string | null>(null);
     const [title, setTitle] = useState('');
@@ -860,6 +863,7 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                         onMove={(id, parentId, position) =>
                             moveDocMutation.mutate({ docId: id, parentId, position })
                         }
+                        onOpenPermissions={(doc) => setPermissionsTarget(doc)}
                     />
                 </div>
 
@@ -1056,7 +1060,12 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                                     </>
                                 ) : null}
                                 <span className="font-mono-tabular">r{version}</span>
-                                {saveState === 'error' ? (
+                                {docQuery.data.access === 'view' ? (
+                                    <span className="inline-flex h-6 items-center gap-1 rounded-[5px] border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 text-[11px] font-medium text-[var(--text-secondary)]">
+                                        <Lock size={11} strokeWidth={1.6} />
+                                        {t('docs.readOnlyBadge')}
+                                    </span>
+                                ) : saveState === 'error' ? (
                                     <button
                                         type="button"
                                         onClick={() => void controllerRef.current?.retryNow()}
@@ -1085,6 +1094,35 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                                     </span>
                                 )}
                                 <div className="mx-0.5 h-3.5 w-px bg-[var(--border-hairline)]" />
+                                {docQuery.data.access === 'manage' ? (
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setPermissionsTarget({
+                                                id: docQuery.data.id,
+                                                workspaceId: docQuery.data.workspaceId,
+                                                parentId: docQuery.data.parentId,
+                                                title: title || docQuery.data.title,
+                                                icon: docQuery.data.icon,
+                                                position: docQuery.data.position,
+                                                version: docQuery.data.version,
+                                                updatedAt: docQuery.data.updatedAt,
+                                                access: docQuery.data.access,
+                                                defaultAccess: docQuery.data.defaultAccess,
+                                                isRestricted: docQuery.data.isRestricted
+                                            })
+                                        }
+                                        title={t('docs.permissions')}
+                                        aria-label={t('docs.permissions')}
+                                        className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] ${
+                                            docQuery.data.isRestricted
+                                                ? 'text-[var(--accent)] hover:bg-[var(--bg-raised)]'
+                                                : 'text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]'
+                                        }`}
+                                    >
+                                        <Lock size={14} strokeWidth={1.5} />
+                                    </button>
+                                ) : null}
                                 <button
                                     type="button"
                                     onClick={() => setShowHistory((v) => !v)}
@@ -1107,15 +1145,17 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                                 >
                                     <Download size={14} strokeWidth={1.5} />
                                 </a>
-                                <button
-                                    type="button"
-                                    onClick={() => deleteDocMutation.mutate({ id: activeDocId })}
-                                    title={t('docs.moveToTrash')}
-                                    aria-label={t('docs.moveToTrash')}
-                                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--negative)]"
-                                >
-                                    <Trash2 size={14} strokeWidth={1.5} />
-                                </button>
+                                {docQuery.data.access !== 'view' ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => deleteDocMutation.mutate({ id: activeDocId })}
+                                        title={t('docs.moveToTrash')}
+                                        aria-label={t('docs.moveToTrash')}
+                                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--negative)]"
+                                    >
+                                        <Trash2 size={14} strokeWidth={1.5} />
+                                    </button>
+                                ) : null}
                             </div>
                         </div>
 
@@ -1147,6 +1187,7 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                             <div
                                 ref={editorScrollRef}
                                 onMouseDown={(e) => {
+                                    if (docQuery.data?.access === 'view') return;
                                     const target = e.target as HTMLElement | null;
                                     if (
                                         !target ||
@@ -1192,8 +1233,12 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                                                 <input
                                                     type="text"
                                                     value={title}
+                                                    readOnly={docQuery.data.access === 'view'}
                                                     placeholder={t('docs.titlePlaceholder')}
                                                     onChange={(e) => {
+                                                        if (docQuery.data?.access === 'view') {
+                                                            return;
+                                                        }
                                                         const nextTitle = e.target.value;
                                                         setTitle(nextTitle);
                                                         scheduleSave(nextTitle, content);
@@ -1220,6 +1265,7 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                                             workspaceId={wsId}
                                             initialContent={docQuery.data.contentJson}
                                             editorRef={editorRef}
+                                            editable={docQuery.data.access !== 'view'}
                                             maxUploadMb={maxUploadMb}
                                             remoteCollaborators={collaborators}
                                             externalSync={externalSync}
@@ -1232,6 +1278,7 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                                                 });
                                             }}
                                             onChange={(nextDoc) => {
+                                                if (docQuery.data?.access === 'view') return;
                                                 setContent(nextDoc);
                                                 scheduleSave(title, nextDoc);
                                             }}
@@ -1286,6 +1333,14 @@ const DocumentsPage = ({ workspace, currentUserId, maxUploadMb = 10 }: Documents
                     </div>
                 )}
             </section>
+
+            {permissionsTarget && wsId ? (
+                <DocumentPermissionsModal
+                    workspaceId={wsId}
+                    target={permissionsTarget}
+                    onClose={() => setPermissionsTarget(null)}
+                />
+            ) : null}
         </>
     );
 };

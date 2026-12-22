@@ -196,6 +196,7 @@ interface BlockEditorProps {
     editorRef?: React.MutableRefObject<Editor | null>;
     enableIssueIntegration?: boolean;
     maxUploadMb?: number;
+    editable?: boolean;
 }
 
 const BlockEditor = ({
@@ -211,7 +212,8 @@ const BlockEditor = ({
     externalSync = null,
     editorRef,
     enableIssueIntegration = true,
-    maxUploadMb = 10
+    maxUploadMb = 10,
+    editable = true
 }: BlockEditorProps) => {
     const { t } = useI18n();
     const containerRef = useRef<HTMLDivElement>(null);
@@ -494,10 +496,13 @@ const BlockEditor = ({
                 EntityMentionNode,
                 InlineDateNode,
                 InlineMathNode.configure({
-                    onEditRequest: (req) => openEditMathRef.current?.(req)
+                    onEditRequest: (req) => {
+                        if (editable) openEditMathRef.current?.(req);
+                    }
                 }),
                 BlockReorderExtension
             ],
+            editable,
             content: initialContent,
             onUpdate: ({ editor: ed, transaction }) => {
                 if (applyingRemoteRef.current || transaction.getMeta('skipSync')) return;
@@ -729,6 +734,12 @@ const BlockEditor = ({
         }, 120);
         return () => window.clearTimeout(timer);
     }, [mention.open, mention.query, mention.searchType, mention.trigger, workspaceId]);
+
+    useEffect(() => {
+        if (editor && editor.isEditable !== editable) {
+            editor.setEditable(editable);
+        }
+    }, [editor, editable]);
 
     const getTopLevelRange = useCallback(
         (index: number): { start: number; end: number } | null => {
@@ -1972,7 +1983,7 @@ const BlockEditor = ({
             ) : null}
 
             {/* 좌측 거터 (+ 블록 삽입 · ⋮⋮ 드래그/메뉴 핸들) — 좌측 여백까지 containerRef 내부로 포함해 호버·드래그 반응 */}
-            {gutter.visible && !pendingPrompt ? (
+            {editable && gutter.visible && !pendingPrompt ? (
                 <div
                     style={{ top: gutter.top }}
                     className="absolute left-7 z-20 flex items-center gap-0.5 select-none"

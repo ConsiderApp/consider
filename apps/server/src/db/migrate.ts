@@ -258,6 +258,25 @@ export const MIGRATIONS: readonly SqlMigration[] = [
                 ADD COLUMN IF NOT EXISTS max_uses INTEGER DEFAULT 1,
                 ADD COLUMN IF NOT EXISTS use_count INTEGER NOT NULL DEFAULT 0;
         `
+    },
+    {
+        version: '0006',
+        name: 'document_permissions',
+        sql: `
+            ALTER TABLE documents
+                ADD COLUMN IF NOT EXISTS default_access TEXT NOT NULL DEFAULT 'inherit';
+
+            CREATE TABLE IF NOT EXISTS document_permissions (
+                document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+                user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+                access TEXT NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY (document_id, user_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_document_permissions_ws_user
+                ON document_permissions(workspace_id, user_id);
+        `
     }
 ];
 

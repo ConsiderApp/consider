@@ -105,6 +105,7 @@ export const documents = pgTable(
         searchText: text('search_text').notNull().default(''),
         position: doublePrecision('position').notNull().default(1000),
         version: integer('version').notNull().default(1),
+        defaultAccess: text('default_access').notNull().default('inherit'),
         deletedAt: timestamp('deleted_at', { withTimezone: true }),
         deletedBy: uuid('deleted_by').references(() => users.id, { onDelete: 'set null' }),
         createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
@@ -113,6 +114,27 @@ export const documents = pgTable(
         updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
     },
     (t) => [index('idx_documents_workspace_parent').on(t.workspaceId, t.parentId)]
+);
+
+export const documentPermissions = pgTable(
+    'document_permissions',
+    {
+        documentId: uuid('document_id')
+            .notNull()
+            .references(() => documents.id, { onDelete: 'cascade' }),
+        userId: uuid('user_id')
+            .notNull()
+            .references(() => users.id, { onDelete: 'cascade' }),
+        workspaceId: uuid('workspace_id')
+            .notNull()
+            .references(() => workspaces.id, { onDelete: 'cascade' }),
+        access: text('access').notNull(),
+        updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
+    },
+    (t) => [
+        primaryKey({ columns: [t.documentId, t.userId] }),
+        index('idx_document_permissions_ws_user').on(t.workspaceId, t.userId)
+    ]
 );
 
 export const documentVersions = pgTable(

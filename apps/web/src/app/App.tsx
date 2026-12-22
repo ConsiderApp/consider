@@ -214,6 +214,11 @@ const App = () => {
                     void queryClient.invalidateQueries({
                         queryKey: ['backlinks', currentWorkspaceId]
                     });
+                    if (event.entityId) {
+                        void queryClient.invalidateQueries({
+                            queryKey: ['doc-detail', currentWorkspaceId, event.entityId]
+                        });
+                    }
                 } else if (event.scope === 'issues') {
                     void queryClient.invalidateQueries({
                         queryKey: ['issues', currentWorkspaceId]

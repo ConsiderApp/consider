@@ -6,6 +6,7 @@ import {
     Copy,
     ExternalLink,
     FileText,
+    Lock,
     MoreHorizontal,
     Pencil,
     Plus,
@@ -34,6 +35,7 @@ interface DocumentTreeProps {
     onDuplicate: (docId: string) => void;
     onDelete: (docId: string) => void;
     onMove: (docId: string, parentId: string | null, position: number) => void;
+    onOpenPermissions: (doc: DocumentTreeItemDto) => void;
 }
 
 const DocumentTree = ({
@@ -47,7 +49,8 @@ const DocumentTree = ({
     onRename,
     onDuplicate,
     onDelete,
-    onMove
+    onMove,
+    onOpenPermissions
 }: DocumentTreeProps) => {
     const { t } = useI18n();
     const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
@@ -138,7 +141,7 @@ const DocumentTree = ({
     ) => {
         e.stopPropagation();
         const rect = e.currentTarget.getBoundingClientRect();
-        const menuHeight = isCategory ? 88 : 196;
+        const menuHeight = isCategory ? 132 : 240;
         const top = Math.min(rect.bottom + 4, window.innerHeight - menuHeight - 12);
         const left = Math.min(rect.left, window.innerWidth - 208);
         setMenu({ doc, isCategory, top, left });
@@ -185,23 +188,26 @@ const DocumentTree = ({
             const isActive = doc.id === activeDocId;
             const isMenuOpen = menu?.doc.id === doc.id;
             const isRenaming = renamingId === doc.id;
+            const canEditDoc = doc.access !== 'view' && doc.access !== 'none';
             const indentPx = 6 + Math.min((depth - 1) * indentStep, maxIndent);
 
             return (
                 <div key={doc.id} className="min-w-0">
                     <div
-                        draggable={!isRenaming}
+                        draggable={!isRenaming && canEditDoc}
                         onDragStart={(e) => {
+                            if (!canEditDoc) return;
                             setDraggingId(doc.id);
                             e.dataTransfer.setData('text/plain', doc.id);
                         }}
                         onDragOver={(e) => {
-                            if (draggingId && draggingId !== doc.id) {
+                            if (canEditDoc && draggingId && draggingId !== doc.id) {
                                 e.preventDefault();
                             }
                         }}
                         onDrop={(e) => {
                             e.preventDefault();
+                            if (!canEditDoc) return;
                             const sourceId = e.dataTransfer.getData('text/plain') || draggingId;
                             setDraggingId(null);
                             if (!sourceId || sourceId === doc.id) {
@@ -259,9 +265,18 @@ const DocumentTree = ({
                             <button
                                 type="button"
                                 onClick={() => onSelect(doc.id)}
-                                className="min-w-0 flex-1 cursor-pointer truncate text-left"
+                                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 text-left"
                             >
-                                {doc.title.trim() || t('docs.untitled')}
+                                <span className="truncate">
+                                    {doc.title.trim() || t('docs.untitled')}
+                                </span>
+                                {doc.isRestricted ? (
+                                    <Lock
+                                        size={11}
+                                        strokeWidth={1.6}
+                                        className="shrink-0 text-[var(--text-muted)]"
+                                    />
+                                ) : null}
                             </button>
                         )}
 
@@ -273,15 +288,17 @@ const DocumentTree = ({
                                         : 'hidden group-focus-within:flex group-hover:flex'
                                 }`}
                             >
-                                <button
-                                    type="button"
-                                    onClick={() => onCreateChild(doc.id)}
-                                    title={t('docs.newSubDoc')}
-                                    aria-label={t('docs.newSubDoc')}
-                                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
-                                >
-                                    <Plus size={13} strokeWidth={1.5} />
-                                </button>
+                                {canEditDoc ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => onCreateChild(doc.id)}
+                                        title={t('docs.newSubDoc')}
+                                        aria-label={t('docs.newSubDoc')}
+                                        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                                    >
+                                        <Plus size={13} strokeWidth={1.5} />
+                                    </button>
+                                ) : null}
                                 <button
                                     type="button"
                                     onClick={(e) => openKebabMenu(e, doc, false)}
@@ -316,17 +333,20 @@ const DocumentTree = ({
                     const isCollapsed = collapsed.has(cat.id);
                     const isRenaming = renamingId === cat.id;
                     const isMenuOpen = menu?.doc.id === cat.id;
+                    const canEditCat = cat.access !== 'view' && cat.access !== 'none';
+                    const canManageCat = cat.access === 'manage';
 
                     return (
                         <div
                             key={cat.id}
                             onDragOver={(e) => {
-                                if (draggingId && draggingId !== cat.id) {
+                                if (canEditCat && draggingId && draggingId !== cat.id) {
                                     e.preventDefault();
                                 }
                             }}
                             onDrop={(e) => {
                                 e.preventDefault();
+                                if (!canEditCat) return;
                                 const sourceId =
                                     e.dataTransfer.getData('text/plain') || draggingId;
                                 setDraggingId(null);
@@ -361,7 +381,9 @@ const DocumentTree = ({
                                     <button
                                         type="button"
                                         onClick={() => toggleCollapse(cat.id)}
-                                        onDoubleClick={() => startRename(cat)}
+                                        onDoubleClick={() => {
+                                            if (canEditCat) startRename(cat);
+                                        }}
                                         className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 text-left text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                                     >
                                         {isCollapsed ? (
@@ -380,27 +402,36 @@ const DocumentTree = ({
                                         <span className="truncate">
                                             {cat.title.trim() || t('docs.categoryUntitled')}
                                         </span>
+                                        {cat.isRestricted ? (
+                                            <Lock
+                                                size={11}
+                                                strokeWidth={1.6}
+                                                className="shrink-0 text-[var(--text-muted)]"
+                                            />
+                                        ) : null}
                                     </button>
                                 )}
 
-                                {!isRenaming ? (
+                                {!isRenaming && (canEditCat || canManageCat) ? (
                                     <div className="flex shrink-0 items-center gap-0.5">
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                setCollapsed((prev) => {
-                                                    const next = new Set(prev);
-                                                    next.delete(cat.id);
-                                                    return next;
-                                                });
-                                                onCreateChild(cat.id);
-                                            }}
-                                            title={t('docs.addPageToCategory')}
-                                            aria-label={t('docs.addPageToCategory')}
-                                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                                        >
-                                            <Plus size={14} strokeWidth={1.5} />
-                                        </button>
+                                        {canEditCat ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setCollapsed((prev) => {
+                                                        const next = new Set(prev);
+                                                        next.delete(cat.id);
+                                                        return next;
+                                                    });
+                                                    onCreateChild(cat.id);
+                                                }}
+                                                title={t('docs.addPageToCategory')}
+                                                aria-label={t('docs.addPageToCategory')}
+                                                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                                            >
+                                                <Plus size={14} strokeWidth={1.5} />
+                                            </button>
+                                        ) : null}
                                         <button
                                             type="button"
                                             onClick={(e) => openKebabMenu(e, cat, true)}
@@ -442,7 +473,9 @@ const DocumentTree = ({
                     onMouseDown={(e) => e.stopPropagation()}
                     className="fixed z-50 w-[196px] rounded-[10px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1"
                 >
-                    {!menu.isCategory ? (
+                    {!menu.isCategory &&
+                    menu.doc.access !== 'view' &&
+                    menu.doc.access !== 'none' ? (
                         <button
                             type="button"
                             onClick={() => {
@@ -456,14 +489,34 @@ const DocumentTree = ({
                         </button>
                     ) : null}
 
-                    <button
-                        type="button"
-                        onClick={() => startRename(menu.doc)}
-                        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2.5 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
-                    >
-                        <Pencil size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
-                        {t('docs.rename')}
-                    </button>
+                    {menu.doc.access !== 'view' && menu.doc.access !== 'none' ? (
+                        <button
+                            type="button"
+                            onClick={() => startRename(menu.doc)}
+                            className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2.5 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                        >
+                            <Pencil
+                                size={14}
+                                strokeWidth={1.5}
+                                className="text-[var(--text-muted)]"
+                            />
+                            {t('docs.rename')}
+                        </button>
+                    ) : null}
+
+                    {menu.doc.access === 'manage' ? (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                onOpenPermissions(menu.doc);
+                                setMenu(null);
+                            }}
+                            className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2.5 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-raised)] hover:text-[var(--text-primary)]"
+                        >
+                            <Lock size={14} strokeWidth={1.5} className="text-[var(--text-muted)]" />
+                            {t('docs.permissions')}
+                        </button>
+                    ) : null}
 
                     {!menu.isCategory ? (
                         <>
@@ -495,18 +548,22 @@ const DocumentTree = ({
                         </>
                     ) : null}
 
-                    <div className="my-1 h-px bg-[var(--border-hairline)]" />
-                    <button
-                        type="button"
-                        onClick={() => {
-                            onDelete(menu.doc.id);
-                            setMenu(null);
-                        }}
-                        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2.5 text-left text-[12px] text-[var(--negative)] hover:bg-[var(--bg-raised)]"
-                    >
-                        <Trash2 size={14} strokeWidth={1.5} />
-                        {t('docs.moveToTrash')}
-                    </button>
+                    {menu.doc.access !== 'view' && menu.doc.access !== 'none' ? (
+                        <>
+                            <div className="my-1 h-px bg-[var(--border-hairline)]" />
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    onDelete(menu.doc.id);
+                                    setMenu(null);
+                                }}
+                                className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-[6px] px-2.5 text-left text-[12px] text-[var(--negative)] hover:bg-[var(--bg-raised)]"
+                            >
+                                <Trash2 size={14} strokeWidth={1.5} />
+                                {t('docs.moveToTrash')}
+                            </button>
+                        </>
+                    ) : null}
                 </div>
             ) : null}
         </div>
